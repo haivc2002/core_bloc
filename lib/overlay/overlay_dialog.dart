@@ -187,7 +187,8 @@ class OverlayDialog extends StatelessWidget {
         ? const Color(0xFF1E1E1E)
         : const Color(0xFFE8E8E8);
     final type = roleUi.dialogType;
-    final animation = ModalRoute.of(context)?.animation ?? kAlwaysCompleteAnimation;
+    final animation =
+        ModalRoute.of(context)?.animation ?? kAlwaysCompleteAnimation;
     return TouchReactiveSurface(
       color: type == OverlayDialogType.classic ? color : Colors.transparent,
       borderRadius: _borderRadius,
@@ -211,7 +212,9 @@ class OverlayDialog extends StatelessWidget {
               enableTouchFeedback: false,
               shadows: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: (0x18 / 255) * progress),
+                  color: Colors.black.withValues(
+                    alpha: (0x18 / 255) * progress,
+                  ),
                   blurRadius: 16,
                   offset: const Offset(0, 6),
                 ),

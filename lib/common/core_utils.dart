@@ -80,21 +80,70 @@ Future<void> coreDialog({
   bool disEnableActions = false,
 }) {
   final context = _currentContext;
-  return Navigator.of(context, rootNavigator: true).push<void>(CupertinoDialogRoute<void>(
-    context: context,
-    transitionBuilder: roleUi.dialogType == OverlayDialogType.liquidGlass
-        ? _buildLiquidDialogTransition
-        : null,
-    builder: (_) => PopScope(
-      canPop: canPop,
-      child: OverlayDialog(
-        title: title,
-        body: body,
-        actions: actions,
-        disEnableActions: disEnableActions,
+  return Navigator.of(context, rootNavigator: true).push<void>(
+    _CoreDialogRoute(
+      context: context,
+      liquidGlass: roleUi.dialogType == OverlayDialogType.liquidGlass,
+      builder: (_) => PopScope(
+        canPop: canPop,
+        child: OverlayDialog(
+          title: title,
+          body: body,
+          actions: actions,
+          disEnableActions: disEnableActions,
+        ),
       ),
     ),
-  ));
+  );
+}
+
+class _CoreDialogRoute extends CupertinoDialogRoute<void> {
+  _CoreDialogRoute({
+    required super.context,
+    required super.builder,
+    required this.liquidGlass,
+  }) : super(
+         transitionBuilder: liquidGlass ? _buildLiquidDialogTransition : null,
+       );
+
+  final bool liquidGlass;
+
+  @override
+  Duration get reverseTransitionDuration => liquidGlass
+      ? const Duration(milliseconds: 160)
+      : super.reverseTransitionDuration;
+
+  @override
+  Simulation createSimulation({required bool forward}) {
+    // Cupertino's spring ignores transition durations. Keep it on entry,
+    // but give liquid glass a finite, eased exit without the spring's long tail.
+    if (liquidGlass && !forward) {
+      return _DialogExitSimulation(controller!.value, reverseTransitionDuration);
+    }
+    return super.createSimulation(forward: forward);
+  }
+}
+
+class _DialogExitSimulation extends Simulation {
+  _DialogExitSimulation(this.initialValue, Duration duration)
+      : seconds = duration.inMicroseconds / Duration.microsecondsPerSecond;
+
+  final double initialValue;
+  final double seconds;
+
+  @override
+  double x(double time) {
+    final remaining = (1 - time / seconds).clamp(0.0, 1.0);
+    return initialValue * remaining * remaining;
+  }
+
+  @override
+  double dx(double time) => isDone(time)
+      ? 0
+      : -2 * initialValue * (1 - time / seconds) / seconds;
+
+  @override
+  bool isDone(double time) => time >= seconds;
 }
 
 Widget _buildLiquidDialogTransition(
@@ -105,6 +154,8 @@ Widget _buildLiquidDialogTransition(
 ) {
   // Fade the content and glass properties separately inside OverlayDialog.
   // An opacity layer around the backdrop filter hides its input during entry.
+  // Cupertino only scales on entry; reversing the tween would enlarge on exit.
+  if (animation.status == AnimationStatus.reverse) return child;
   return ScaleTransition(
     scale: animation.drive(Tween<double>(begin: 1.3, end: 1)),
     child: child,

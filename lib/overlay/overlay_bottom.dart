@@ -75,12 +75,11 @@ class OverlayBottom extends StatelessWidget {
         OverlayBottomType.liquidGlass => WidgetLiquidGlass(
           borderRadius: _borderRadius,
           tint: (theme.bottomSheetTheme.backgroundColor ?? color).withValues(
-            alpha: 0.65,
+            alpha: 0.8,
           ),
-          blur: 4,
-          edgeWidth: 18,
-          lightRimIntensity: 0.04,
-          darkRimIntensity: 0.04,
+          blur: 5,
+          // lightRimIntensity: 0.04,
+          // darkRimIntensity: 0.04,
           enableTouchFeedback: false,
           shadows: const [
             BoxShadow(
