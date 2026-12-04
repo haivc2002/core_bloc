@@ -8,32 +8,40 @@ import 'package:flutter/foundation.dart';
 
 class NetworkAuthHandle extends QueuedInterceptor {
   NetworkAuthHandle(
-      this._dio,
-      this._authConfig,
-      this._timeOut,
-      this._showTokenValue);
+    this._dio,
+    this._authConfig,
+    this._timeOut,
+    this._showTokenValue,
+  );
 
   final Dio _dio;
   final NetworkAuthConfig _authConfig;
   final Duration _timeOut;
   final bool _showTokenValue;
 
-  bool _isError = false;
-  
+  String? _failedToken;
+
   @override
   Future<void> onRequest(
-      RequestOptions options,
-      RequestInterceptorHandler handler,
-      ) async {
-    if(!_requiresToken(options)) return handler.next(options);
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) async {
+    if (!_requiresToken(options)) return handler.next(options);
 
     try {
+      if (_failedToken != null && _failedToken != await _getAccessToken()) {
+        _failedToken = null;
+      }
       final canAttachToken = await _validateAuthentication();
-      if(canAttachToken) await _attachAccessToken(options);
-    } on FormatException {
-      rethrow;
-    } on SessionExpiredException {
-      rethrow;
+      if (canAttachToken) await _attachAccessToken(options);
+    } on FormatException catch (error) {
+      return handler.reject(
+        DioException(requestOptions: options, error: error),
+      );
+    } on SessionExpiredException catch (error) {
+      return handler.reject(
+        DioException(requestOptions: options, error: error),
+      );
     } catch (e) {
       coreLog(
         'Error during token preprocessing in request header: $e',
@@ -45,11 +53,11 @@ class NetworkAuthHandle extends QueuedInterceptor {
   }
 
   Future<bool> _validateAuthentication() async {
-    if(await _isRefreshTokenExpired()) {
-      _triggerAuthErrorAndThrowIfNeeded();
+    if (await _isRefreshTokenExpired()) {
+      _triggerAuthErrorAndThrowIfNeeded(await _getAccessToken());
       return false;
     }
-    if(!await _isAccessTokenExpired()) return true;
+    if (!await _isAccessTokenExpired()) return true;
     return _refreshIfPossible();
   }
 
@@ -62,25 +70,25 @@ class NetworkAuthHandle extends QueuedInterceptor {
   }
 
   Future<bool> _isExpiredBy(Future<String?> Function()? expiresAt) async {
-    if(expiresAt == null) return false;
+    if (expiresAt == null) return false;
 
     final value = await expiresAt();
-    if(value == null || value.isEmpty) return false;
+    if (value == null || value.isEmpty) return false;
 
     return DateTime.now().isAfter(_parseDate(value));
   }
 
   Future<bool> _refreshIfPossible() async {
-    if(_authConfig.endpoint == null) {
-      _triggerAuthErrorAndThrowIfNeeded();
+    if (_authConfig.endpoint == null) {
+      _triggerAuthErrorAndThrowIfNeeded(await _getAccessToken());
       return false;
     }
 
     try {
       await _onRefreshToken();
     } catch (e) {
-      if(e is DioException && e.type == DioExceptionType.badResponse) {
-        _triggerAuthErrorAndThrowIfNeeded();
+      if (e is DioException && e.type == DioExceptionType.badResponse) {
+        _triggerAuthErrorAndThrowIfNeeded(await _getAccessToken());
         return false;
       }
     }
@@ -90,33 +98,45 @@ class NetworkAuthHandle extends QueuedInterceptor {
 
   Future<void> _attachAccessToken(RequestOptions options) async {
     final accessToken = _authConfig.accessToken;
-    if(accessToken == null) return;
+    if (accessToken == null) return;
 
     final token = await accessToken();
-    if(token == null || token.isEmpty) return;
+    if (token == null || token.isEmpty) return;
 
     options.headers['Authorization'] = 'Bearer $token';
   }
 
   @override
   Future<void> onError(
-      DioException err,
-      ErrorInterceptorHandler handler,
-      ) async {
-    if(!_shouldHandleAuthError(err)) return handler.next(err);
+    DioException err,
+    ErrorInterceptorHandler handler,
+  ) async {
+    if (!_shouldHandleAuthError(err)) return handler.next(err);
 
-    if(_isError || _authConfig.endpoint == null) {
+    if (_failedToken == _extractToken(err.requestOptions) ||
+        _authConfig.endpoint == null) {
       return _handleAuthenticationError(err, handler);
     }
 
+    final String token;
     try {
-      final token = await _getValidToken(err.requestOptions);
-      return handler.resolve(await _retryRequest(err.requestOptions, token));
+      token = await _getValidToken(err.requestOptions);
     } catch (e) {
-      if(e is DioException && e.type == DioExceptionType.badResponse) {
+      if (e is DioException && e.type == DioExceptionType.badResponse) {
         return _handleAuthenticationError(err, handler);
       }
-      handler.next(err);
+      return handler.next(err);
+    }
+
+    try {
+      return handler.resolve(await _retryRequest(err.requestOptions, token));
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 401) {
+        return _handleAuthenticationError(error, handler);
+      }
+      return handler.next(error);
+    } catch (_) {
+      return handler.next(err);
     }
   }
 
@@ -132,7 +152,7 @@ class NetworkAuthHandle extends QueuedInterceptor {
   Future<String> _getValidToken(RequestOptions options) async {
     final originalToken = _extractToken(options);
     final currentToken = await _getAccessToken();
-    if(_isTokenAlreadyRefreshed(originalToken, currentToken)) {
+    if (_isTokenAlreadyRefreshed(originalToken, currentToken)) {
       return currentToken;
     }
     await _onRefreshToken();
@@ -154,9 +174,9 @@ class NetworkAuthHandle extends QueuedInterceptor {
   }
 
   Future<Response<dynamic>> _retryRequest(
-      RequestOptions options,
-      String token,
-      ) {
+    RequestOptions options,
+    String token,
+  ) {
     options.headers['Authorization'] = 'Bearer $token';
 
     return _createDio(baseUrl: options.baseUrl).fetch(options);
@@ -166,12 +186,9 @@ class NetworkAuthHandle extends QueuedInterceptor {
     final refreshToken = await _authConfig.refreshToken?.call() ?? '';
     final body = _authConfig.buildRequestBody?.call(refreshToken);
 
-    final response = await _createDio().post(
-      _authConfig.endpoint!,
-      data: body,
-    );
+    final response = await _createDio().post(_authConfig.endpoint!, data: body);
 
-    if(response.data == null) {
+    if (response.data == null) {
       throw DioException(
         requestOptions: response.requestOptions,
         response: response,
@@ -192,44 +209,44 @@ class NetworkAuthHandle extends QueuedInterceptor {
       ),
     );
 
-    if(kDebugMode) {
-      dio.interceptors.add(
-        NetworkDevLogger(showTokenValue: _showTokenValue),
-      );
+    if (kDebugMode) {
+      dio.interceptors.add(NetworkDevLogger(showTokenValue: _showTokenValue));
     }
 
     return dio;
   }
 
-  void _triggerAuthErrorAndThrowIfNeeded() {
-    _onAuthenticationError();
+  void _triggerAuthErrorAndThrowIfNeeded(String token) {
+    if (_failedToken != token) {
+      _failedToken = token;
+      _authConfig.onAuthenticationError?.call();
+    }
 
-    if(_authConfig.blockOnAuthenticationError) {
+    if (_authConfig.blockOnAuthenticationError) {
       throw SessionExpiredException();
     }
   }
 
   void _handleAuthenticationError(
-      DioException err,
-      ErrorInterceptorHandler handler) {
-    _triggerAuthErrorAndThrowIfNeeded();
+    DioException err,
+    ErrorInterceptorHandler handler,
+  ) {
+    try {
+      _triggerAuthErrorAndThrowIfNeeded(_extractToken(err.requestOptions));
+    } on SessionExpiredException catch (error) {
+      return handler.reject(err.copyWith(error: error));
+    }
     handler.next(err);
   }
 
-  void _onAuthenticationError() {
-    if(_isError) return;
-
-    _isError = true;
-    _authConfig.onAuthenticationError?.call();
-  }
-
   DateTime _parseDate(String value) {
-    final match = RegExp(
-      r'^(\d{1,2})/(\d{1,2})/(\d{4}) (\d{1,2}):(\d{1,2})$',
-    ).firstMatch(value.trim());
+    final match = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4}) (\d{1,2}):(\d{1,2})$')
+        .firstMatch(value.trim());
 
-    if(match == null) {
-      throw FormatException("Invalid token time format 'dd/MM/yyyy HH:mm': $value",);
+    if (match == null) {
+      throw FormatException(
+        "Invalid token time format 'dd/MM/yyyy HH:mm': $value",
+      );
     }
 
     return DateTime(

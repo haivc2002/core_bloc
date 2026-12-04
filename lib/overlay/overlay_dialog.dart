@@ -1,9 +1,14 @@
 import 'package:core_bloc/common/color_opacity.dart';
 import 'package:core_bloc/common/context_extension.dart';
 import 'package:core_bloc/overlay/touch_reactive_surface.dart';
+import 'package:core_bloc/ui_control/core_ui_mode.dart';
+import 'package:core_bloc/widget/widget_liquid_glass.dart';
 import 'package:flutter/material.dart';
 
+enum OverlayDialogType { classic, liquidGlass }
+
 class OverlayDialog extends StatelessWidget {
+  static const _borderRadius = BorderRadius.all(Radius.circular(20));
   final String title;
   final Widget body;
   final List<ButtonAction> actions;
@@ -22,7 +27,6 @@ class OverlayDialog extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textColor = isDark ? Colors.white : Colors.black;
 
-    const borderRadius = BorderRadius.all(Radius.circular(20));
     final content = ConstrainedBox(
         constraints: BoxConstraints(
             maxHeight: MediaQuery.of(context).size.height * 0.8,
@@ -121,7 +125,7 @@ class OverlayDialog extends StatelessWidget {
                                   return VerticalDivider(
                                     indent: 5,
                                     endIndent: 10,
-                                    color: Colors.grey.op2,
+                                    color: Colors.grey.op7,
                                   );
                                 }),
                               ),
@@ -152,7 +156,7 @@ class OverlayDialog extends StatelessWidget {
                               }
                               return Divider(
                                 height: 1,
-                                color: Colors.grey.op2,
+                                color: Colors.grey.op7,
                                 indent: 10,
                                 endIndent: 10,
                               );
@@ -170,13 +174,53 @@ class OverlayDialog extends StatelessWidget {
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
-      shape: const RoundedRectangleBorder(borderRadius: borderRadius),
+      shape: const RoundedRectangleBorder(borderRadius: _borderRadius),
       clipBehavior: Clip.none,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20),
-      child: TouchReactiveSurface(
-        borderRadius: borderRadius,
-        child: content,
-      ),
+      child: _buildSurface(context, content),
+    );
+  }
+
+  Widget _buildSurface(BuildContext context, Widget child) {
+    final theme = Theme.of(context);
+    final color = theme.brightness == Brightness.dark
+        ? const Color(0xFF1E1E1E)
+        : const Color(0xFFE8E8E8);
+    final type = roleUi.dialogType;
+    final animation = ModalRoute.of(context)?.animation ?? kAlwaysCompleteAnimation;
+    return TouchReactiveSurface(
+      color: type == OverlayDialogType.classic ? color : Colors.transparent,
+      borderRadius: _borderRadius,
+      clipChild: type == OverlayDialogType.classic,
+      child: switch (type) {
+        OverlayDialogType.classic => child,
+        OverlayDialogType.liquidGlass => AnimatedBuilder(
+          animation: animation,
+          child: FadeTransition(opacity: animation, child: child),
+          builder: (context, content) {
+            final progress = animation.value.clamp(0.0, 1.0);
+            return WidgetLiquidGlass(
+              borderRadius: _borderRadius,
+              tint: (theme.dialogTheme.backgroundColor ?? color)
+                  .withValues(alpha: 0.65 * progress),
+              blur: 4 * progress,
+              refraction: 9 * progress,
+              edgeWidth: 18,
+              lightRimIntensity: 0.04 * progress,
+              darkRimIntensity: 0.04 * progress,
+              enableTouchFeedback: false,
+              shadows: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: (0x18 / 255) * progress),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+              child: content!,
+            );
+          },
+        ),
+      },
     );
   }
 }

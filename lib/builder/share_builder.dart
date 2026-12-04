@@ -149,7 +149,7 @@ class ShareApiBuilder implements Builder {
         final params = [
           ...required,
           if (optional.isNotEmpty) '[${optional.join(', ')}]',
-          if (named.isNotEmpty) '{${named.join(', ')}',
+          if (named.isNotEmpty) '{${named.join(', ')}}',
         ].join(', ');
         final types = constructor.formalParameters.map(publicType).join(', ');
         // Store a positional callback internally; public syntax preserves the constructor.

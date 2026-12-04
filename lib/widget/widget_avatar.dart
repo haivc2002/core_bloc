@@ -1,15 +1,18 @@
+import 'package:core_bloc/overlay/touch_reactive_surface.dart';
 import 'package:flutter/material.dart';
 
 class WidgetAvatar extends StatelessWidget {
   final String? name;
   final String? avatar;
   final double radius;
+  final bool enableTouchFeedback;
 
   const WidgetAvatar({
     super.key,
     this.name,
     this.avatar,
     this.radius = 20,
+    this.enableTouchFeedback = true,
   });
 
   static const List<Color> _colors = [
@@ -33,13 +36,13 @@ class WidgetAvatar extends StatelessWidget {
   Widget get _fallbackChild => switch (name?.trim()) {
     null || '' => Icon(Icons.person, color: Colors.white, size: radius * 1.2),
     final String n => Text(
-        n.characters.first.toUpperCase(),
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: radius * 0.9,
-          fontWeight: FontWeight.bold,
-        ),
+      n.characters.first.toUpperCase(),
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: radius * 0.9,
+        fontWeight: FontWeight.bold,
       ),
+    ),
   };
 
   Widget _buildFallback() {
@@ -51,9 +54,10 @@ class WidgetAvatar extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => switch (avatar?.trim()) {
-    null || '' => _buildFallback(),
-    final String url => Container(
+  Widget build(BuildContext context) {
+    final content = switch (avatar?.trim()) {
+      null || '' => _buildFallback(),
+      final String url => Container(
         width: radius * 2,
         height: radius * 2,
         decoration: const BoxDecoration(shape: BoxShape.circle),
@@ -64,5 +68,18 @@ class WidgetAvatar extends StatelessWidget {
           errorBuilder: (_, _, _) => _buildFallback(),
         ),
       ),
-  };
+    };
+
+    if (!enableTouchFeedback) return content;
+
+    return TouchReactiveSurface(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(radius),
+      foregroundLighting: true,
+      maxStretch: 0.35,
+      glowOpacity: 0.24,
+      rimOpacity: 1.0,
+      child: content,
+    );
+  }
 }

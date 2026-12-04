@@ -13,7 +13,9 @@ class FieldInfo {
   final String type;
   final String name;
   final bool hasAnnotation;
-  FieldInfo(this.type, this.name, this.hasAnnotation);
+  final String source;
+  FieldInfo(this.type, this.name, this.hasAnnotation, {String? source})
+      : source = source ?? name;
 }
 
 void main(List<String> args) {
@@ -122,6 +124,9 @@ void main(List<String> args) {
       entityNameMap[c.name] = '${_cleanClassName(c.name)}Entity';
     }
   }
+  if (entityNameMap.values.toSet().length != entityNameMap.length) {
+    throw StateError('Model classes resolve to the same entity name. Rename the conflicting model classes.');
+  }
   
   String targetDir = p.dirname(filePath);
   // Check if it's in a standard Clean Architecture path structure (supports both data/model and data/models)
@@ -208,35 +213,66 @@ List<ClassInfo> _parseClasses(String content) {
 List<ClassInfo> _filterEntityClasses(List<ClassInfo> classes) {
   final classMap = {for (final c in classes) c.name: c};
   final selectedClasses = <String, List<FieldInfo>>{};
+  final active = <String>{};
 
-  // Pass 1: find explicitly annotated classes
-  for (final cls in classes) {
-    final annotatedFields = cls.fields.where((f) => f.hasAnnotation).toList();
-    if (annotatedFields.isNotEmpty) {
-      selectedClasses[cls.name] = annotatedFields;
-    }
-  }
+  String modelType(FieldInfo field) =>
+      field.type.replaceAll('?', '').replaceAll(RegExp(r'List<|>'), '');
 
-  // Pass 2: recursively collect referenced nested classes
-  final queue = List<String>.from(selectedClasses.keys);
-  while (queue.isNotEmpty) {
-    final currentClassName = queue.removeAt(0);
-    final fields = selectedClasses[currentClassName]!;
-
-    for (final field in fields) {
-      final cleanType = field.type.replaceAll('?', '').replaceAll(RegExp(r'List<|>'), '');
-      if (classMap.containsKey(cleanType) && !selectedClasses.containsKey(cleanType)) {
-        final nestedClass = classMap[cleanType]!;
-        final nestedAnnotated = nestedClass.fields.where((f) => f.hasAnnotation).toList();
-        // If nested class has annotations, use annotated fields; otherwise use all fields
-        final nestedFields = nestedAnnotated.isNotEmpty ? nestedAnnotated : nestedClass.fields;
-        selectedClasses[cleanType] = nestedFields;
-        queue.add(cleanType);
+  List<FieldInfo> project(String name, {bool includeAll = false}) {
+    if (!active.add(name)) return [];
+    final fields = <FieldInfo>[];
+    for (final field in classMap[name]!.fields) {
+      final nested = classMap[modelType(field)];
+      if (field.hasAnnotation || includeAll) {
+        fields.add(field);
+        if (nested != null && !selectedClasses.containsKey(nested.name)) {
+          // An annotated object keeps its boundary. Explicit child selections
+          // take priority over including the complete object.
+          var children = project(nested.name);
+          if (children.isEmpty) children = project(nested.name, includeAll: true);
+          if (children.isNotEmpty) selectedClasses[nested.name] = children;
+        }
+      } else if (nested != null) {
+        final children = project(nested.name);
+        if (field.type.contains('List<')) {
+          // Preserve wrapper-to-list mapping for paginated model envelopes.
+          if (children.isNotEmpty) selectedClasses[nested.name] = children;
+          continue;
+        }
+        final nullable = field.type.endsWith('?');
+        for (final child in children) {
+          final type = nullable && !child.type.endsWith('?') && child.type != 'dynamic'
+              ? '${child.type}?'
+              : child.type;
+          fields.add(FieldInfo(
+            type,
+            child.name,
+            child.hasAnnotation,
+            source: '${field.name}${nullable ? '?' : ''}.${child.source}',
+          ));
+        }
       }
     }
+    active.remove(name);
+    final names = <String>{};
+    for (final field in fields) {
+      if (!names.add(field.name)) {
+        throw StateError('Duplicate entity field ${field.name} in $name. Annotate the containing objects to keep their fields nested.');
+      }
+    }
+    return fields;
   }
 
-  // Return in original order from classes
+  final referenced = {
+    for (final cls in classes)
+      for (final field in cls.fields)
+        if (classMap.containsKey(modelType(field))) modelType(field),
+  };
+  for (final cls in classes.where((cls) => !referenced.contains(cls.name))) {
+    final fields = project(cls.name);
+    if (fields.isNotEmpty) selectedClasses[cls.name] = fields;
+  }
+
   return classes
       .where((c) => selectedClasses.containsKey(c.name))
       .map((c) => ClassInfo(c.name, selectedClasses[c.name]!))
@@ -369,7 +405,7 @@ void _injectExtensionToModel(
 
   // 2. Remove any previous import of this entity filename
   final entityFileName = p.basename(entityFilePath);
-  final oldImportRegex = RegExp('^import\\s+[\'"][^\'"]*' + RegExp.escape(entityFileName) + '[\'"];?\\s*\\n?', multiLine: true);
+  final oldImportRegex = RegExp('^import\\s+[\'"][^\'"]*' + RegExp.escape(entityFileName) + '[\'"];?[ \\t]*\\r?\\n?', multiLine: true);
   newContent = newContent.replaceAll(oldImportRegex, '');
 
   // 3. Ensure import of entity file is present
@@ -385,7 +421,7 @@ void _injectExtensionToModel(
   }
 
   // 4. Clean up any existing extensions for these entities and wrappers
-  for (final classInfo in classes) {
+  for (final classInfo in allClasses) {
     final entityName = entityNameMap[classInfo.name] ?? '${_cleanClassName(classInfo.name)}Entity';
     final extensionNames = [
       '${entityName}Extension',
@@ -439,12 +475,12 @@ void _injectExtensionToModel(
         final isNullable = field.type.endsWith('?');
         final q = isNullable ? '?' : '';
         if (field.type.contains('List<')) {
-          extensionBuffer.writeln('      ${field.name}: ${field.name}$q.map((e) => e.toEntity()).toList(),');
+          extensionBuffer.writeln('      ${field.name}: ${field.source}$q.map((e) => e.toEntity()).toList(),');
         } else {
-          extensionBuffer.writeln('      ${field.name}: ${field.name}$q.toEntity(),');
+          extensionBuffer.writeln('      ${field.name}: ${field.source}$q.toEntity(),');
         }
       } else {
-        extensionBuffer.writeln('      ${field.name}: ${field.name},');
+        extensionBuffer.writeln('      ${field.name}: ${field.source},');
       }
     }
     extensionBuffer.writeln('    );');

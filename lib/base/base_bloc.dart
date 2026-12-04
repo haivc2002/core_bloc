@@ -9,9 +9,8 @@ import '../common/pagination.dart';
 import '../common/view_status.dart';
 
 /// A base abstract class for BLoC that provides common error handling and logging capabilities.
-abstract class BaseBloc<E, S> extends Bloc<E, S> with
-    NetworkCatching,
-    Pagination<E> {
+abstract class BaseBloc<E, S> extends Bloc<E, S>
+    with NetworkCatching, Pagination<E> {
   BaseBloc(super.initialState) {
     scheduleMicrotask(() {
       if (!_publicClosing && !isClosed) {
@@ -32,6 +31,23 @@ abstract class BaseBloc<E, S> extends Bloc<E, S> with
   }
 
   @override
+  void on<T extends E>(
+    EventHandler<T, S> handler, {
+    EventTransformer<T>? transformer,
+  }) {
+    super.on<T>(
+      (event, emit) => runPaginationEvent(event, () => handler(event, emit)),
+      transformer: transformer,
+    );
+  }
+
+  @override
+  void onEvent(E event) {
+    trackPaginationEvent(event);
+    super.onEvent(event);
+  }
+
+  @override
   void onError(Object error, StackTrace stackTrace) {
     coreLog('[$runtimeType] onError: $error');
     super.onError(error, stackTrace);
@@ -40,8 +56,10 @@ abstract class BaseBloc<E, S> extends Bloc<E, S> with
   @override
   void onTransition(Transition<E, S> transition) {
     super.onTransition(transition);
-    coreLog('onTransition: ${transition.event.runtimeType} '
-        '-> ${transition.nextState.runtimeType}');
+    coreLog(
+      'onTransition: ${transition.event.runtimeType} '
+      '-> ${transition.nextState.runtimeType}',
+    );
   }
 
   @override

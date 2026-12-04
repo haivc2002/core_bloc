@@ -79,8 +79,12 @@ Future<void> coreDialog({
   bool canPop = true,
   bool disEnableActions = false,
 }) {
-  return showCupertinoDialog(
-    context: _currentContext,
+  final context = _currentContext;
+  return Navigator.of(context, rootNavigator: true).push<void>(CupertinoDialogRoute<void>(
+    context: context,
+    transitionBuilder: roleUi.dialogType == OverlayDialogType.liquidGlass
+        ? _buildLiquidDialogTransition
+        : null,
     builder: (_) => PopScope(
       canPop: canPop,
       child: OverlayDialog(
@@ -90,6 +94,20 @@ Future<void> coreDialog({
         disEnableActions: disEnableActions,
       ),
     ),
+  ));
+}
+
+Widget _buildLiquidDialogTransition(
+  BuildContext context,
+  Animation<double> animation,
+  Animation<double> secondaryAnimation,
+  Widget child,
+) {
+  // Fade the content and glass properties separately inside OverlayDialog.
+  // An opacity layer around the backdrop filter hides its input during entry.
+  return ScaleTransition(
+    scale: animation.drive(Tween<double>(begin: 1.3, end: 1)),
+    child: child,
   );
 }
 
@@ -97,7 +115,6 @@ Future<void> coreDialog({
 Future<void> coreBottomSheet({
   Widget? body,
   String title = "",
-  List<ButtonAction> actions = const [],
 }) async {
   return showModalBottomSheet(
     context: _currentContext,
@@ -106,7 +123,6 @@ Future<void> coreBottomSheet({
     builder: (context) => OverlayBottom(
       title: title,
       body: body ?? const SizedBox(),
-      actions: actions,
     ),
   );
 }
@@ -186,8 +202,8 @@ void errorSnackBar(String message, {String? title}) =>
 void warningSnackBar(String message, {String? title}) =>
     _showSnackBar(message, status: _Status.warning, title: title);
 
-void coreSnackBar(String message, {BuildContext? context}) =>
-    _showSnackBar(message, status: _Status.normal, context: context);
+void coreSnackBar(String message) =>
+    _showSnackBar(message, status: _Status.normal);
 
 /// Shows a default SnackBar that stays visible until the returned callback runs.
 VoidCallback showPersistentSnackBar(String message, BuildContext context) {
@@ -263,19 +279,19 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> _showSnackBar(
   return ScaffoldMessenger.of(snackBarContext).showSnackBar(
     SnackBar(
       duration: const Duration(seconds: 3),
-      persist: persist,
+      persist: true,
       onVisible: onVisible,
-      dismissDirection: persist ? DismissDirection.none : null,
+      dismissDirection: persist ? DismissDirection.none : DismissDirection.down,
       backgroundColor: Colors.transparent,
       elevation: 0,
-      content: OverlaySnackBar(
+      clipBehavior: Clip.none,
+      content: roleUi.overlaySnackBar(
         color,
         icon,
         message,
         title,
-        textColor: textColor,
-        dismissOnTap: !persist,
-        enableTouchFeedback: status != _Status.normal,
+        textColor,
+        persist ? null : const Duration(seconds: 3),
       ),
     ),
   );

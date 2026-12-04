@@ -37,6 +37,26 @@ class WidgetListView extends StatelessWidget {
   final bool enablePullWidgetAppBar;
   final PullProgressCubit? pullProgress;
 
+  /// Copies the list configuration with new scrollable content padding.
+  WidgetListView copyWith({EdgeInsetsGeometry? padding}) {
+    return WidgetListView._(
+      key: key,
+      controller: controller,
+      physics: physics,
+      shrinkWrap: shrinkWrap,
+      itemBuilder: itemBuilder,
+      itemCount: itemCount,
+      onRefresh: onRefresh,
+      padding: padding ?? this.padding,
+      refreshType: refreshType,
+      refreshColor: refreshColor,
+      separatorBuilder: separatorBuilder,
+      enablePullWidgetAppBar: enablePullWidgetAppBar,
+      pullProgress: pullProgress,
+      children: children,
+    );
+  }
+
   const WidgetListView._({
     super.key,
     this.controller,
@@ -157,19 +177,10 @@ class WidgetListView extends StatelessWidget {
 
     final cubit = resolvePullProgressCubit(context, pullProgress);
 
-    final Widget listView = () {
+    Widget buildList(bool hasMore) {
       if (itemBuilder != null && itemCount != null) {
-        bool isCoreScroll = controller is CoreScrollController;
-        int finalItemCount = itemCount!;
-        bool showLoadMore = false;
-
-        if (isCoreScroll) {
-          final coreCtrl = controller as CoreScrollController;
-          if (coreCtrl.isMoreEnable && itemCount! > 0) {
-            finalItemCount += 1;
-            showLoadMore = true;
-          }
-        }
+        final showLoadMore = hasMore && itemCount! > 0;
+        final finalItemCount = itemCount! + (showLoadMore ? 1 : 0);
 
         Widget finalItemBuilder(BuildContext context, int index) {
           if (showLoadMore && index == itemCount) {
@@ -207,15 +218,7 @@ class WidgetListView extends StatelessWidget {
         }
       } else {
         final List<Widget> safeChildren = children ?? [];
-        bool isCoreScroll = controller is CoreScrollController;
-        bool showLoadMore = false;
-
-        if (isCoreScroll) {
-          final coreCtrl = controller as CoreScrollController;
-          if (coreCtrl.isMoreEnable && safeChildren.isNotEmpty) {
-            showLoadMore = true;
-          }
-        }
+        final showLoadMore = hasMore && safeChildren.isNotEmpty;
 
         return ListView(
           controller: controller,
@@ -235,7 +238,15 @@ class WidgetListView extends StatelessWidget {
           ],
         );
       }
-    }();
+    }
+
+    final scrollController = controller;
+    final listView = scrollController is CoreScrollController
+        ? ValueListenableBuilder<bool>(
+            valueListenable: scrollController.hasMore,
+            builder: (_, hasMore, _) => buildList(hasMore),
+          )
+        : buildList(false);
 
     final bool shouldTrackOverscroll = enablePullWidgetAppBar;
     Widget content = listView;

@@ -3,14 +3,20 @@ import 'dart:async';
 import 'package:core_bloc/common/core_scroll_controller.dart';
 import 'package:core_bloc/common/core_utils.dart';
 import 'package:core_bloc/common/network_catching.dart';
-import 'package:core_bloc/network/network_exception.dart';
+import 'package:meta/meta.dart';
 
 mixin Pagination<E> on NetworkCatching {
   void add(E event);
   bool get isClosed;
 
   CoreScrollController? _scrollController;
-  Object? _activeRequest;
+  static final _eventScopeKey = Object();
+  static final _loadMoreDispatchKey = Object();
+  final _pageEventTypes = <Type>{};
+  final _eventVersions = <Type, int>{};
+  final _latestEvents = <Type, _PaginationEventScope>{};
+  E? _loadMoreEvent;
+  bool _disposed = false;
   E? _refreshEvent;
   Completer<void>? _refreshCompletion;
   bool _isLoadMore = false;
@@ -56,7 +62,12 @@ mixin Pagination<E> on NetworkCatching {
       if (!_isLoadMore && _refreshCompletion == null && isMoreEnable) {
         _isLoadMore = true;
         controller.isLoadMore = true;
-        onLoadMore();
+        try {
+          runZoned(onLoadMore, zoneValues: {_loadMoreDispatchKey: this});
+        } catch (_) {
+          finishLoadMore(hasMore: isMoreEnable);
+          rethrow;
+        }
       }
     }
   }
@@ -87,50 +98,89 @@ mixin Pagination<E> on NetworkCatching {
 
   /// Dispatches a refresh and completes after its paginated request finishes.
   Future<void> refreshPage(E event) {
-    if (isClosed || viewState.isClosed) return Future<void>.value();
+    if (_disposed || isClosed || viewState.isClosed) {
+      return Future<void>.value();
+    }
     final pending = _refreshCompletion;
     if (pending != null) return pending.future;
 
+    withScrollController = true;
+    _pageEventTypes.add(event.runtimeType);
     resetPagination();
     coreLog("ENABLE REFRESH");
     final completion = Completer<void>();
-    _activeRequest = null;
     _refreshEvent = event;
     _refreshCompletion = completion;
-    add(event);
+    try {
+      add(event);
+    } catch (_) {
+      _completeRefresh();
+      rethrow;
+    }
     return completion.future;
   }
 
-  /// Runs one page request and releases the scroll lock when it finishes.
-  Future<void> runPaginatedRequest<T>(
-    E event, {
-    required Future<Result<T>> Function() onAction,
-    required void Function(T data) onSuccess,
-    void Function(int code, String message, dynamic res)? onFailure,
-    LoadingNetworkType loadingType = LoadingNetworkType.normal,
-  }) async {
-    final request = Object();
-    final isRefresh = _refreshCompletion != null &&
-        identical(_refreshEvent, event);
-    if (_refreshCompletion != null && !isRefresh) return;
-    _activeRequest = request;
-    bool isCurrentRequest() => identical(_activeRequest, request);
+  /// Called by BaseBloc while the event is dispatched, before its handler runs.
+  @protected
+  void trackPaginationEvent(E event) {
+    if (identical(Zone.current[_loadMoreDispatchKey], this)) {
+      _loadMoreEvent = event;
+      _pageEventTypes.add(event.runtimeType);
+    }
+  }
 
+  /// Preserves the event identity across awaits without changing network syntax.
+  @protected
+  Future<void> runPaginationEvent(
+    E event,
+    FutureOr<void> Function() action,
+  ) async {
+    if (!withScrollController) {
+      await action();
+      return;
+    }
+    if (_disposed) return;
+    final type = event.runtimeType;
+    final isRefresh =
+        _refreshCompletion != null && identical(_refreshEvent, event);
+    if (_refreshCompletion != null &&
+        _pageEventTypes.contains(type) &&
+        !isRefresh) {
+      return;
+    }
+    final scope = _PaginationEventScope(this, type, _eventVersions[type] ?? 0);
+    final isMore = identical(_loadMoreEvent, event);
+    _latestEvents[type] = scope;
     try {
-      await runNetworkCatching<T>(
-        onAction: onAction,
-        onSuccess: onSuccess,
-        onFailure: onFailure,
-        loadingType: loadingType,
-        shouldHandleResult: isCurrentRequest,
-      );
+      await runZoned(action, zoneValues: {_eventScopeKey: scope});
     } finally {
-      if (isCurrentRequest()) {
-        _activeRequest = null;
-        if (isLoadMore) finishLoadMore(hasMore: isMoreEnable);
+      if (_isCurrent(scope)) {
+        _latestEvents.remove(type);
+        if (isMore) {
+          _loadMoreEvent = null;
+          finishLoadMore(hasMore: isMoreEnable);
+        }
         if (isRefresh) _completeRefresh();
       }
     }
+  }
+
+  bool _isCurrent(_PaginationEventScope scope) =>
+      !_disposed &&
+      identical(_latestEvents[scope.type], scope) &&
+      (_eventVersions[scope.type] ?? 0) == scope.version;
+
+  @override
+  bool get canHandleNetworkResult {
+    final scope = Zone.current[_eventScopeKey] as _PaginationEventScope?;
+    if (_disposed && scope != null && identical(scope.owner, this)) {
+      return false;
+    }
+    return super.canHandleNetworkResult &&
+        (scope == null ||
+            !identical(scope.owner, this) ||
+            !_pageEventTypes.contains(scope.type) ||
+            _isCurrent(scope));
   }
 
   void _completeRefresh() {
@@ -141,6 +191,11 @@ mixin Pagination<E> on NetworkCatching {
 
   /// Đặt lại các cờ phân trang về trạng thái ban đầu
   void resetPagination() {
+    for (final type in _pageEventTypes) {
+      _eventVersions[type] = (_eventVersions[type] ?? 0) + 1;
+      _latestEvents.remove(type);
+    }
+    _loadMoreEvent = null;
     _isLoadMore = false;
     isMoreEnable = true;
     if (_scrollController != null) {
@@ -151,7 +206,12 @@ mixin Pagination<E> on NetworkCatching {
 
   /// Dọn dẹp listener và giải phóng ScrollController khi BLoC đóng
   void disposePagination() {
-    _activeRequest = null;
+    _disposed = true;
+    _latestEvents.clear();
+    _eventVersions.clear();
+    _pageEventTypes.clear();
+    _loadMoreEvent = null;
+    _isLoadMore = false;
     _completeRefresh();
     if (_scrollController != null) {
       _scrollController!.removeListener(_scrollListener);
@@ -159,4 +219,11 @@ mixin Pagination<E> on NetworkCatching {
       _scrollController = null;
     }
   }
+}
+
+class _PaginationEventScope {
+  const _PaginationEventScope(this.owner, this.type, this.version);
+  final Object owner;
+  final Type type;
+  final int version;
 }

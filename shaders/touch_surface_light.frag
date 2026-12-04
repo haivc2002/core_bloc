@@ -8,8 +8,16 @@ uniform float uStrength;
 uniform vec2 uSize;
 uniform vec4 uCorners;
 uniform float uRimStrength;
+uniform float uRimWidth;
+uniform float uPixelRatio;
 
 out vec4 fragColor;
+
+float ditherNoise(vec2 position) {
+  // Fixed at physical-pixel scale: no animated grain or texture lookup.
+  highp vec2 pixel = floor(position * uPixelRatio);
+  return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
 
 float panelDistance(vec2 position) {
   vec2 halfSize = uSize * 0.5;
@@ -54,7 +62,7 @@ void main() {
   if (contactNearEdge > 0.0 && uGlow > 0.0) {
     float depth = max(0.0, -panelDistance(position));
     // Fill the rim uniformly, with only a subpixel transition at its inner edge.
-    float rim = 1.0 - smoothstep(1.25, 1.75, depth);
+    float rim = 1.0 - smoothstep(max(0.0, uRimWidth - 0.25), uRimWidth + 0.25, depth);
     if (rim > 0.0) {
       float distance = abs(perimeterPosition(position) - perimeterPosition(uCenter));
       float perimeter = 2.0 * (uSize.x + uSize.y);
@@ -62,5 +70,9 @@ void main() {
       alpha = mix(alpha, 1.0, rim * alongEdge * contactNearEdge * uGlow * uRimStrength);
     }
   }
+  // Distribute rounding between adjacent alpha levels instead of forming
+  // concentric bands on dark surfaces. Zero/one remain exact; white must stay
+  // premultiplied after dithering so the blend does not introduce a dark halo.
+  alpha = floor(alpha * 255.0 + ditherNoise(position)) / 255.0;
   fragColor = vec4(vec3(alpha), alpha);
 }

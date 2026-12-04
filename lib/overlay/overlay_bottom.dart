@@ -1,171 +1,18 @@
-import 'package:core_bloc/common/color_opacity.dart';
-import 'package:core_bloc/common/context_extension.dart';
-import 'package:core_bloc/overlay/overlay_dialog.dart';
 import 'package:core_bloc/overlay/touch_reactive_surface.dart';
+import 'package:core_bloc/ui_control/core_ui_mode.dart';
+import 'package:core_bloc/widget/widget_liquid_glass.dart';
 import 'package:flutter/material.dart';
 
+enum OverlayBottomType { classic, liquidGlass }
+
 class OverlayBottom extends StatelessWidget {
+  static const _borderRadius = BorderRadius.all(Radius.circular(30));
   final String title;
   final Widget body;
-  final List<ButtonAction> actions;
-  const OverlayBottom({
-    super.key,
-    required this.title,
-    required this.body,
-    required this.actions
-  });
+  const OverlayBottom({super.key, required this.title, required this.body});
 
   @override
   Widget build(BuildContext context) {
-    final panel = TouchReactiveSurface(
-      borderRadius: BorderRadius.circular(30),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if(title.isNotEmpty) Expanded(
-              child: Text(title, style: TextStyle(
-                color: Theme.of(context).brightness == Brightness.light 
-                    ? Colors.black87 
-                    : Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,),
-            ),
-            Flexible(
-              child: SizedBox(
-                width: double.infinity,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: body,
-                ),
-              ),
-            ),
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if(actions.isEmpty) Center(
-                      child: TextButton(
-                          style: ButtonStyle(
-                            overlayColor: WidgetStatePropertyAll(Colors.transparent),
-                            splashFactory: NoSplash.splashFactory,
-                            minimumSize: WidgetStatePropertyAll(Size(double.infinity, 0)),
-                          ),
-                          onPressed: ()=> Navigator.pop(context),
-                          child: Text(context.coreMessage.close, style: TextStyle(color: Color(0xFF1947FF)))
-                      )
-                  )
-                  else if (actions.isNotEmpty)
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final textScaler = MediaQuery.textScalerOf(context);
-                        bool isHorizontalFit = true;
-                        
-                        final dividerSpace = actions.length > 1 ? (actions.length - 1) * 16 : 0;
-                        final availableWidthPerButton = (constraints.maxWidth - dividerSpace) / actions.length;
-
-                        for (var action in actions) {
-                          final textPainter = TextPainter(
-                            text: TextSpan(
-                              text: action.title, 
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                            ),
-                            maxLines: 1,
-                            textScaler: textScaler,
-                            textDirection: TextDirection.ltr,
-                          )..layout();
-                          
-                          final requiredWidth = textPainter.width + 32; 
-
-                          if (requiredWidth > availableWidthPerButton) {
-                            isHorizontalFit = false;
-                            break;
-                          }
-                        }
-
-                        if (isHorizontalFit) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: IntrinsicHeight(
-                              child: Row(
-                                children: List.generate(actions.length * 2 - 1, (index) {
-                                  if (index.isEven) {
-                                    final item = actions[index ~/ 2];
-                                    return Expanded(
-                                      child: TextButton(
-                                        onPressed: item.onTap,
-                                        style: ButtonStyle(
-                                          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-                                          splashFactory: NoSplash.splashFactory,
-                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                          minimumSize: const WidgetStatePropertyAll(Size(double.infinity, 0)),
-                                        ),
-                                        child: Text(
-                                          item.title,
-                                          style: TextStyle(color: item.color),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                  return VerticalDivider(
-                                    indent: 5,
-                                    endIndent: 10,
-                                    color: Colors.grey.op2,
-                                  );
-                                }),
-                              ),
-                            ),
-                          );
-                        } else {
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: List.generate(actions.length * 2 - 1, (index) {
-                              if (index.isEven) {
-                                final item = actions[index ~/ 2];
-                                return TextButton(
-                                  onPressed: item.onTap,
-                                  style: ButtonStyle(
-                                    overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-                                    splashFactory: NoSplash.splashFactory,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    minimumSize: const WidgetStatePropertyAll(Size(double.infinity, 0)),
-                                  ),
-                                  child: Text(
-                                    item.title,
-                                    style: TextStyle(color: item.color),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                );
-                              }
-                              return Divider(
-                                height: 1,
-                                color: Colors.grey.op2,
-                                indent: 10,
-                                endIndent: 10,
-                              );
-                            }),
-                          );
-                        }
-                      },
-                    )
-                ],
-              ),
-            )
-          ],
-        ),
-      ),
-    );
-
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.8,
@@ -173,8 +20,78 @@ class OverlayBottom extends StatelessWidget {
       child: Container(
         width: double.infinity,
         margin: const EdgeInsets.fromLTRB(10, 0, 10, 20),
-        child: panel,
+        child: _buildSurface(context, _buildContent(context)),
       ),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title.isNotEmpty)
+            Text(
+              title,
+              style: TextStyle(
+                color: Theme.of(context).brightness == Brightness.light
+                    ? Colors.black87
+                    : Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          Flexible(
+            child: SizedBox(
+              width: double.infinity,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: body,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSurface(BuildContext context, Widget child) {
+    final theme = Theme.of(context);
+    final color = theme.brightness == Brightness.dark
+        ? const Color(0xFF1E1E1E)
+        : const Color(0xFFE8E8E8);
+    final type = roleUi.bottomSheetType;
+    return TouchReactiveSurface(
+      color: type == OverlayBottomType.classic ? color : Colors.transparent,
+      borderRadius: _borderRadius,
+      pullSensitivity: 0.25,
+      clipChild: type == OverlayBottomType.classic,
+      child: switch (type) {
+        OverlayBottomType.classic => child,
+        OverlayBottomType.liquidGlass => WidgetLiquidGlass(
+          borderRadius: _borderRadius,
+          tint: (theme.bottomSheetTheme.backgroundColor ?? color).withValues(
+            alpha: 0.65,
+          ),
+          blur: 4,
+          edgeWidth: 18,
+          lightRimIntensity: 0.04,
+          darkRimIntensity: 0.04,
+          enableTouchFeedback: false,
+          shadows: const [
+            BoxShadow(
+              color: Color(0x18000000),
+              blurRadius: 16,
+              offset: Offset(0, 6),
+            ),
+          ],
+          child: child,
+        ),
+      },
     );
   }
 }

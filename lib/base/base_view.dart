@@ -1,40 +1,36 @@
-import 'package:core_bloc/base/base_bloc.dart';
-import 'package:core_bloc/common/core_utils.dart';
-import 'package:core_bloc/common/view_status.dart';
-import 'package:core_bloc/common/context_extension.dart';
 import 'package:core_bloc/common/scaffold_extension.dart';
-import 'package:core_bloc/widget/widget_wait.dart';
+import 'package:core_bloc/core_bloc.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:meta/meta.dart';
+
 abstract class BaseView extends StatefulWidget {
   final Object? args;
   const BaseView({super.key, this.args});
 }
 
-abstract class BaseViewState<
-  V extends BaseView,
-  B extends BaseBloc,
-  S
-> extends State<V> {
-
+abstract class BaseViewState<V extends BaseView, B extends BaseBloc, S>
+    extends State<V> {
   late        S state;
   late final  B bloc;
+
   bool _isArgsInitialized = false;
   VoidCallback? _closeConnectionSnackBar;
 
-  /// Lấy arguments truyền vào từ widget.args hoặc từ ModalRoute (Navigator.pushNamed)
+  // ───────── Args ─────────
+
   Object? get args => widget.args ?? ModalRoute.of(context)?.settings.arguments;
 
-  /// Lấy arguments theo kiểu dữ liệu cụ thể (type-safe)
   T? getArgs<T>() {
-    final currentArgs = args;
-    if (currentArgs is T) return currentArgs;
-    return null;
+    final current = args;
+    return current is T ? current : null;
   }
 
-  bool get enableListenBuilderLoading   => true;
-  bool get enableListenBuilderError     => true;
+  void onInitArgs(Object? args) {}
+
+  // ───────── Config & view status ─────────
+
+  bool get enableListenBuilderLoading => true;
+  bool get enableListenBuilderError => true;
 
   bool get viewIsLoading => bloc.viewState.state is ViewStateLoading;
   bool get viewIsFailure => bloc.viewState.state is ViewStateFailure;
@@ -45,54 +41,65 @@ abstract class BaseViewState<
     context.read<B>().add(event);
   }
 
+  // ───────── Lifecycle ─────────
+
   @override
   void initState() {
     super.initState();
-    bloc  = context.read<B>();
+    bloc = context.read<B>();
     state = (bloc as BlocBase<S>).state;
     bloc.viewState.waitingForConnection.addListener(_updateConnectionSnackBar);
     _updateConnectionSnackBar();
   }
 
-  void _updateConnectionSnackBar() {
-    final binding = WidgetsBinding.instance;
-    binding.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (bloc.viewState.waitingForConnection.value) {
-        _closeConnectionSnackBar ??= showPersistentSnackBar(
-          context.coreMessage.networkDisconnected,
-          context,
-        );
-      } else {
-        _closeConnectionSnackBar?.call();
-        _closeConnectionSnackBar = null;
-      }
-    });
-    binding.ensureVisualUpdate();
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_isArgsInitialized) return;
+    _isArgsInitialized = true;
+    onInitArgs(args);
   }
 
   @override
   void dispose() {
-    bloc.viewState.waitingForConnection.removeListener(_updateConnectionSnackBar);
-    final closeSnackBar = _closeConnectionSnackBar;
-    if (closeSnackBar != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => closeSnackBar());
+    bloc.viewState.waitingForConnection
+        .removeListener(_updateConnectionSnackBar);
+    final close = _closeConnectionSnackBar;
+    if (close != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => close());
     }
     super.dispose();
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_isArgsInitialized) {
-      _isArgsInitialized = true;
-      onInitArgs(args);
-    }
+  @nonVirtual
+  void setState(VoidCallback fn) {
+    throw UnsupportedError('To ensure consistency across the codebase, '
+        '`setState` should no longer be used. All state management and '
+        'UI updates must be handled through BLoC.');
   }
 
-  /// Hook tự động gọi 1 lần khi màn hình đã sẵn sàng và nhận được arguments.
-  /// Subclass có thể override hàm này để chuyển args thành event gửi vào BLoC.
-  void onInitArgs(Object? args) {}
+  // ───────── Connection snackbar ─────────
+
+  void _updateConnectionSnackBar() {
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      if (!bloc.viewState.waitingForConnection.value) {
+        _closeConnectionSnackBar?.call();
+        _closeConnectionSnackBar = null;
+        return;
+      }
+      _closeConnectionSnackBar ??= showPersistentSnackBar(
+        context.coreMessage.networkDisconnected,
+        context,
+      );
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  // ───────── Views để subclass override ─────────
 
   Widget buildLoadingView() => const WidgetWait();
 
@@ -103,18 +110,80 @@ abstract class BaseViewState<
 
   Widget buildSuccessView();
 
+  // ───────── Build ─────────
+
   @override
   @nonVirtual
-  void setState(VoidCallback fn) {
-    throw UnsupportedError('To ensure consistency across the codebase, '
-        '`setState` should no longer be used. All state management and '
-        'UI updates must be handled through BLoC.');
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      behavior: HitTestBehavior.opaque,
+      child: BlocBuilder<BlocBase<S>, S>(
+        bloc: bloc as BlocBase<S>,
+        builder: (context, blocState) {
+          state = blocState;
+          return BlocBuilder<ViewStateBloc, ViewStatusState>(
+            bloc: bloc.viewState,
+            builder: (_, viewState) =>
+                _buildWithStatus(_statusViewOf(viewState)),
+          );
+        },
+      ),
+    );
   }
+
+  Widget? _statusViewOf(ViewStatusState viewState) => switch (viewState) {
+    ViewStateLoading() when enableListenBuilderLoading =>
+        buildLoadingView(),
+    ViewStateFailure() when enableListenBuilderError =>
+        buildFailureView(viewState),
+    _ => null,
+  };
 
   Widget _buildWithStatus(Widget? statusView) {
     final content = buildSuccessView();
-    final body = content is Scaffold ? content.body : content;
-    final bodyWithStatus = Stack(
+    if (content is! Scaffold) return _stackStatus(content, statusView);
+    return _buildScaffold(content, statusView);
+  }
+
+  Widget _buildScaffold(Scaffold scaffold, Widget? statusView) {
+    final autoExtend = roleUi.canExtendScaffoldBody(scaffold.body);
+    final extendBody = scaffold.extendBody ||
+        (autoExtend && roleUi.extendBodyFor(scaffold.bottomNavigationBar));
+    final extendBehindAppBar = scaffold.extendBodyBehindAppBar ||
+        (autoExtend && roleUi.extendBodyBehindAppBarFor(scaffold.appBar));
+    final body = scaffold.body;
+    final paddedBody = body is WidgetListView ? _padListBody(
+      body,
+      addTopInset: extendBehindAppBar && scaffold.appBar != null,
+    ) : body;
+
+    return scaffold.copyWith(
+      extendBody: extendBody,
+      extendBodyBehindAppBar: extendBehindAppBar,
+      body: ScaffoldListInsets(
+        avoidBottomBar: (extendBody && scaffold.bottomNavigationBar != null) ||
+            ScaffoldListInsets.avoidBottomBarOf(context),
+        child: _stackStatus(paddedBody, statusView),
+      ),
+    );
+  }
+
+  Widget _padListBody(WidgetListView list, {required bool addTopInset}) {
+    return Builder(
+      builder: (context) => list.copyWith(
+        padding: (list.padding ?? defPaddingListView).add(
+          EdgeInsets.only(
+            top: addTopInset ? MediaQuery.paddingOf(context).top : 0,
+            bottom: ScaffoldListInsets.bottomPaddingOf(context),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stackStatus(Widget? body, Widget? statusView) {
+    return Stack(
       fit: StackFit.passthrough,
       children: [
         Visibility(
@@ -124,43 +193,6 @@ abstract class BaseViewState<
         ),
         if (statusView != null) Center(child: statusView),
       ],
-    );
-    if (content is Scaffold) {
-      return content.copyWith(body: bodyWithStatus);
-    }
-    return bodyWithStatus;
-  }
-
-  @override
-  @nonVirtual
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-      behavior: HitTestBehavior.opaque,
-      child: _buildContent,
-    );
-  }
-
-  Widget get _buildContent {
-    return BlocBuilder<BlocBase<S>, S>(
-      bloc: bloc as BlocBase<S>,
-      builder: (context, blocState) {
-        state = blocState;
-
-        return BlocBuilder<ViewStateBloc, ViewStatusState>(
-          bloc: bloc.viewState,
-          builder: (context, viewState) {
-            final statusView = switch (viewState) {
-              ViewStateLoading() when enableListenBuilderLoading =>
-                buildLoadingView(),
-              ViewStateFailure() when enableListenBuilderError =>
-                buildFailureView(viewState),
-              _ => null,
-            };
-            return _buildWithStatus(statusView);
-          },
-        );
-      }
     );
   }
 }

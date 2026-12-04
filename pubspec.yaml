@@ -41,6 +41,9 @@ flutter:
   generate: true
   shaders:
     - shaders/touch_surface_light.frag
+    - shaders/liquid_glass.frag
+    - shaders/liquid_navigation_highlight.frag
+    - shaders/appbar_backdrop.frag
 
   # To add assets to your package, add an assets section, like this:
   # assets:

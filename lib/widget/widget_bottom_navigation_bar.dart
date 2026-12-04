@@ -1,0 +1,1186 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:core_bloc/core_bloc.dart';
+import 'package:core_bloc/overlay/touch_reactive_surface.dart';
+import 'package:flutter/material.dart';
+
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show ChangeNotifier, listEquals;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart' show Ticker, TickerProvider;
+import 'package:flutter/gestures.dart' show kPrimaryButton;
+
+enum WidgetBottomNavigationBarType { classic, liquidGlass }
+
+typedef _ItemBuilder =
+Widget Function(
+    BuildContext context,
+    int index,
+    double position,
+    Rect selection,
+    );
+
+/// Hệ số co giãn của một trục (cột 0 cho X, cột 4 cho Y) từ ma trận thế giới.
+double _axisScale(Float64List m, int start) =>
+    math.sqrt(m[start] * m[start] + m[start + 1] * m[start + 1]);
+
+// ───────── Public widget ─────────
+
+class WidgetBottomNavigationBar extends StatelessWidget {
+  final List<BottomNavigationBarItem> items;
+  final int currentIndex;
+  final ValueChanged<int>? onTap;
+  final Color? backgroundColor;
+  final Color? selectedItemColor;
+  final Color? unselectedItemColor;
+  final BottomNavigationBarType? type;
+  final double? elevation;
+  final bool? showSelectedLabels;
+  final bool? showUnselectedLabels;
+  final double iconSize;
+  final double selectedFontSize;
+  final double unselectedFontSize;
+
+  const WidgetBottomNavigationBar({
+    super.key,
+    required this.items,
+    this.currentIndex = 0,
+    this.onTap,
+    this.backgroundColor,
+    this.selectedItemColor,
+    this.unselectedItemColor,
+    this.type,
+    this.elevation = 0,
+    this.showSelectedLabels,
+    this.showUnselectedLabels,
+    this.iconSize = 24.0,
+    this.selectedFontSize = 14.0,
+    this.unselectedFontSize = 12.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (roleUi.bottomNavigationBarType) {
+      WidgetBottomNavigationBarType.classic => _buildClassic(),
+      WidgetBottomNavigationBarType.liquidGlass => _buildLiquidGlass(context),
+    };
+  }
+
+  // ───────── Classic ─────────
+
+  static BottomNavigationBarItem _withEmptyLabel(BottomNavigationBarItem item) {
+    if (item.label != null) return item;
+    return BottomNavigationBarItem(
+      icon: item.icon,
+      activeIcon: item.activeIcon,
+      label: '',
+      backgroundColor: item.backgroundColor,
+      tooltip: item.tooltip,
+    );
+  }
+
+  Widget _buildClassic() {
+    final hasAnyLabel = items.any((item) => item.label != null);
+
+    return Theme(
+      data: Theme.of(
+        coreNavigatorKey.currentContext!,
+      ).copyWith(highlightColor: Colors.transparent),
+      child: BottomNavigationBar(
+        items: items.map(_withEmptyLabel).toList(growable: false),
+        currentIndex: currentIndex,
+        onTap: onTap,
+        backgroundColor: backgroundColor,
+        selectedItemColor: selectedItemColor,
+        unselectedItemColor: unselectedItemColor,
+        type: type ?? BottomNavigationBarType.fixed,
+        elevation: elevation,
+        showSelectedLabels: showSelectedLabels ?? hasAnyLabel,
+        showUnselectedLabels: showUnselectedLabels ?? hasAnyLabel,
+        iconSize: iconSize,
+        selectedFontSize: selectedFontSize,
+        unselectedFontSize: unselectedFontSize,
+      ),
+    );
+  }
+
+  // ───────── Liquid glass ─────────
+
+  Widget _buildLiquidGlass(BuildContext context) {
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1,
+        child: LayoutBuilder(builder: _buildLiquidSurface),
+      ),
+    );
+  }
+
+  Widget _buildLiquidSurface(BuildContext context, BoxConstraints constraints) {
+    final hasLabels = Iterable<int>.generate(
+      items.length,
+    ).any((index) => _showLiquidLabel(context, index));
+    final labelHeight = MediaQuery.textScalerOf(
+      context,
+    ).scale(math.max(selectedFontSize, unselectedFontSize));
+    final height = hasLabels
+        ? math.max(58.0, iconSize + labelHeight + 24)
+        : math.max(54.0, iconSize + 24);
+    final itemWidth = hasLabels ? 112.0 : 96.0;
+    final width = math.min(items.length * itemWidth, constraints.maxWidth);
+
+    return _LiquidNavigationSurface(
+      width: width,
+      height: height,
+      itemCount: items.length,
+      currentIndex: currentIndex,
+      onTap: onTap,
+      enableTouchFeedback: roleUi.enableTouchFeedback,
+      itemBuilder: (context, index, position, selection) =>
+          _buildLiquidItem(context, index, height, position, selection),
+      background: _buildGlassBackground(context),
+    );
+  }
+
+  Widget _buildGlassBackground(BuildContext context) {
+    final theme = Theme.of(context);
+    return WidgetLiquidGlass(
+      tint: theme.brightness == Brightness.light
+          ? theme.colorScheme.surface.op6
+          : const Color(0x2AD9D9D9),
+      enableTouchFeedback: false,
+      blur: 1,
+      lightRimIntensity: 0.02,
+      darkRimIntensity: 0.7,
+      borderRadius: BorderRadius.circular(100),
+      child: const SizedBox.expand(),
+    );
+  }
+
+  bool _showLiquidLabel(BuildContext context, int index, [int? selectedIndex]) {
+    if (items[index].label?.isNotEmpty != true) return false;
+
+    final barTheme = Theme.of(context).bottomNavigationBarTheme;
+    final selected = index == (selectedIndex ?? currentIndex);
+    return selected
+        ? showSelectedLabels ?? barTheme.showSelectedLabels ?? true
+        : showUnselectedLabels ?? barTheme.showUnselectedLabels ?? true;
+  }
+
+  ({Color active, Color inactive}) _itemColors(BuildContext context) {
+    final theme = Theme.of(context);
+    final barTheme = theme.bottomNavigationBarTheme;
+    return (
+    active:
+    selectedItemColor ??
+        barTheme.selectedItemColor ??
+        theme.colorScheme.primary,
+    inactive:
+    unselectedItemColor ??
+        barTheme.unselectedItemColor ??
+        theme.colorScheme.onSurfaceVariant,
+    );
+  }
+
+  Widget _buildLiquidItem(
+      BuildContext context,
+      int index,
+      double height,
+      double position,
+      Rect selection,
+      ) {
+    final item = items[index];
+    final selectedIndex = position.round();
+    final progress = (1 - (position - index).abs()).clamp(0.0, 1.0);
+    final colors = _itemColors(context);
+    final showLabel = _showLiquidLabel(context, index, selectedIndex);
+
+    return Builder(
+      builder: (itemContext) => Semantics(
+        selected: index == selectedIndex,
+        button: true,
+        onTap: onTap == null ? null : () => onTap!(index),
+        child: Tooltip(
+          message: item.tooltip ?? item.label ?? '',
+          child: SizedBox(
+            height: height,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _buildItemColumn(
+                  itemContext,
+                  item,
+                  selection,
+                  progress,
+                  colors,
+                  showLabel,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildItemColumn(
+      BuildContext itemContext,
+      BottomNavigationBarItem item,
+      Rect selection,
+      double progress,
+      ({Color active, Color inactive}) colors,
+      bool showLabel,
+      ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _NavigationIconReveal(
+          itemContext: itemContext,
+          selection: selection,
+          icon: item.icon,
+          activeIcon: item.activeIcon,
+          iconSize: iconSize,
+          inactiveColor: colors.inactive,
+          activeColor: colors.active,
+          progress: progress,
+        ),
+        if (showLabel) ...[
+          const SizedBox(height: 4),
+          _NavigationContentReveal(
+            itemContext: itemContext,
+            selection: selection,
+            progress: progress,
+            activeChild: _buildLiquidLabel(
+              item.label!,
+              colors.active,
+              progress,
+            ),
+            child: _buildLiquidLabel(item.label!, colors.inactive, progress),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLiquidLabel(String label, Color color, double progress) {
+    return Text(
+      label,
+      maxLines: 1,
+      softWrap: false,
+      style: TextStyle(
+        color: color,
+        fontSize: ui.lerpDouble(unselectedFontSize, selectedFontSize, progress),
+      ),
+    );
+  }
+}
+
+// ───────── Icon / label reveal ─────────
+
+/// Reveal the active glyph spatially, before the glass samples the menu.
+/// Both glyphs retain the same layout; crossing the midpoint never swaps them.
+class _NavigationIconReveal extends StatelessWidget {
+  const _NavigationIconReveal({
+    required this.itemContext,
+    required this.selection,
+    required this.icon,
+    required this.activeIcon,
+    required this.iconSize,
+    required this.inactiveColor,
+    required this.activeColor,
+    required this.progress,
+  });
+
+  final BuildContext itemContext;
+  final Rect selection;
+  final Widget icon;
+  final Widget activeIcon;
+  final double iconSize;
+  final Color inactiveColor;
+  final Color activeColor;
+  final double progress;
+
+  /// Subtree dùng chung (kể cả GlobalKey lồng nhau) chỉ được mount một lần.
+  /// Icon chuẩn thì có thể vẽ an toàn với cả hai theme và mặt nạ.
+  bool get _mountsOnce =>
+      identical(icon, activeIcon) && (icon is! Icon || icon.key is GlobalKey);
+
+  Widget _themed(Widget child, Color? color) => IconTheme(
+    data: IconThemeData(size: iconSize, color: color),
+    child: child,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (_mountsOnce) {
+      return _themed(icon, Color.lerp(inactiveColor, activeColor, progress));
+    }
+    return _NavigationContentReveal(
+      itemContext: itemContext,
+      selection: selection,
+      progress: progress,
+      activeChild: _themed(activeIcon, activeColor),
+      child: _themed(icon, inactiveColor),
+    );
+  }
+}
+
+class _NavigationContentReveal extends StatelessWidget {
+  const _NavigationContentReveal({
+    required this.itemContext,
+    required this.selection,
+    required this.progress,
+    required this.child,
+    required this.activeChild,
+  });
+
+  final BuildContext itemContext;
+  final Rect selection;
+  final double progress;
+  final Widget child;
+  final Widget activeChild;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [_buildPart(child, false), _buildPart(activeChild, true)],
+    );
+  }
+
+  Widget _buildPart(Widget child, bool inside) {
+    return ExcludeSemantics(
+      excluding: inside ? progress < 0.5 : progress >= 0.5,
+      child: Builder(
+        builder: (iconContext) => ClipPath(
+          clipper: _NavigationIconClipper(
+            itemContext: itemContext,
+            iconContext: iconContext,
+            selection: selection,
+            inside: inside,
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _NavigationIconClipper extends CustomClipper<Path> {
+  const _NavigationIconClipper({
+    required this.itemContext,
+    required this.iconContext,
+    required this.selection,
+    required this.inside,
+  });
+
+  final BuildContext itemContext;
+  final BuildContext iconContext;
+  final Rect selection;
+  final bool inside;
+
+  @override
+  Path getClip(Size size) {
+    final itemBox = itemContext.findRenderObject()! as RenderBox;
+    final iconBox = iconContext.findRenderObject()! as RenderBox;
+    final itemToIcon = Matrix4.inverted(iconBox.getTransformTo(itemBox));
+    final radius = Radius.circular(selection.shortestSide / 2);
+    final aperture = (Path()..addRRect(RRect.fromRectAndRadius(selection, radius)))
+        .transform(itemToIcon.storage);
+
+    if (inside) return aperture;
+    return Path.combine(
+      PathOperation.difference,
+      Path()..addRect(Offset.zero & size),
+      aperture,
+    );
+  }
+
+  @override
+  bool shouldReclip(_NavigationIconClipper oldClipper) => true;
+}
+
+// ───────── Motion ─────────
+
+/// One clock for position and deformation. Updating the destination never
+/// resets position, shape, or their velocities, including while being grabbed.
+class _LiquidNavigationMotion extends ChangeNotifier {
+  _LiquidNavigationMotion({
+    required TickerProvider vsync,
+    required double position,
+    required double maximum,
+  }) : _maximum = math.max(0.0, maximum),
+        _position = _LiquidSpring(position),
+        _target = position {
+    _ticker = vsync.createTicker(_tick);
+  }
+
+  static const _tapFrequency = 22.0;
+  static const _dragFrequency = 90.0;
+  static const _widthFrequency = 40.0;
+  static const _pressFrequency = 28.0;
+  static const _releaseFrequency = 18.0;
+  static const _dispersionReleaseFrequency = 40.0;
+  // Approximate recovery time, not a delayed/separate bounce animation.
+  static const _settleTime = Duration(milliseconds: 700);
+  static const _maxDeformation = 0.30;
+  static const _speedForFullStretch = 5.5;
+  static const _brakingForFullBounce = 30.0;
+  static const _speedSmoothing = 0.04;
+
+  late final Ticker _ticker;
+  final _LiquidSpring _position;
+  final _LiquidSpring _width = _LiquidSpring(0);
+  final _LiquidSpring _height = _LiquidSpring(0);
+  final _LiquidSpring _pressure = _LiquidSpring(0);
+  final _LiquidSpring _dispersionMotion = _LiquidSpring(0);
+  double _maximum;
+  double _target;
+  double _speed = 0;
+  double _glassStrength = 0;
+  bool _animated = true;
+  bool _dragging = false;
+  double _pressureTarget = 0;
+  bool _finishTap = false;
+  Duration _lastTick = Duration.zero;
+
+  double get position => _position.value;
+  double get target => _target;
+  double get pressure => _pressure.value.clamp(0.0, 1.0);
+  double get glassStrength => _glassStrength;
+  double get dispersionProgress => _dispersionMotion.value.clamp(0.0, 1.0);
+  bool get _nearDestination =>
+      (_position.value - _target).abs() < 0.03 &&
+      _position.velocity.abs() < 0.6;
+  double get width => _width.value.clamp(0.0, _maxDeformation);
+  double get height => _height.value.clamp(0.0, _maxDeformation);
+  double get scaleX => (1 + width) / (1 + height);
+  double get scaleY => 1 + height;
+  double get _range => math.max(_maximum, 1.0);
+
+  bool get _atRest =>
+      (_position.value - _target).abs() < 0.0001 * _range &&
+          !_finishTap &&
+          (_pressure.value - _pressureTarget).abs() < 0.0002 &&
+          _pressure.velocity.abs() < 0.001 &&
+          (_dispersionMotion.value - _pressureTarget).abs() < 0.0002 &&
+          _dispersionMotion.velocity.abs() < 0.001 &&
+          _position.velocity.abs() < 0.001 * _range &&
+          _speed < 0.003 &&
+          _width.value.abs() < 0.0002 &&
+          _width.velocity.abs() < 0.001 &&
+          _height.value.abs() < 0.0002 &&
+          _height.velocity.abs() < 0.001;
+
+  void configure({required double maximum, required bool animated}) {
+    _maximum = math.max(0.0, maximum);
+    _animated = animated;
+  }
+
+  void snapTo(double position) {
+    _target = position.clamp(0.0, _maximum);
+    _finishTap = false;
+    _pressureTarget = 0;
+    _settle();
+    notifyListeners();
+  }
+
+  void follow(double position, {bool dragging = false}) {
+    if (!_animated) {
+      snapTo(position);
+      return;
+    }
+    _target = position.clamp(0.0, _maximum);
+    _dragging = dragging;
+    _wake();
+  }
+
+  void press() {
+    if (!_animated) return;
+    // A fresh lens starts with its usual spectrum. Re-pressing a visible lens
+    // keeps the current spectral value and velocity instead of flashing it on.
+    if (_glassStrength == 0) _dispersionMotion.reset(1);
+    _finishTap = false;
+    _pressureTarget = 1;
+    _wake();
+  }
+
+  void release({bool finishTravel = false}) {
+    if (!_animated) return;
+    _finishTap = finishTravel;
+    _pressureTarget = finishTravel ? 1 : 0;
+    if (!finishTravel && _glassStrength == 0) _dispersionMotion.reset(0);
+    _wake();
+  }
+
+  void _wake() {
+    if (_atRest || _ticker.isActive) return;
+    _lastTick = Duration.zero;
+    _ticker.start();
+  }
+
+  /// Đưa mọi thứ về trạng thái nghỉ tại `_target` và dừng ticker.
+  void _settle() {
+    _position.reset(_target);
+    _width.reset(0);
+    _height.reset(0);
+    _pressure.reset(_pressureTarget);
+    _dispersionMotion.reset(_pressureTarget);
+    _glassStrength = _pressureTarget;
+    _speed = 0;
+    _ticker.stop();
+  }
+
+  void _tick(Duration elapsed) {
+    var remaining =
+    ((elapsed - _lastTick).inMicroseconds / Duration.microsecondsPerSecond)
+        .clamp(0.0, 1.0);
+    _lastTick = elapsed;
+    if (remaining == 0) return;
+
+    // Bounded substeps keep the coupled braking force consistent at 60/120Hz.
+    // Each spring step itself is analytic and retains velocity.
+    while (remaining > 0.000001) {
+      final dt = math.min(remaining, 1 / 120);
+      _advance(dt);
+      remaining -= dt;
+    }
+    if (_atRest) _settle();
+    notifyListeners();
+  }
+
+  void _advance(double dt) {
+    _position.advance(_target, _dragging ? _dragFrequency : _tapFrequency, dt);
+    if (_position.value < 0 || _position.value > _maximum) {
+      // A boundary impact is absorbed by deformation instead of leaving the bar.
+      _position.reset(_position.value.clamp(0.0, _maximum));
+    }
+    final previousSpeed = _speed;
+    final instantaneousSpeed = _position.velocity.abs() / _range;
+    _speed += (instantaneousSpeed - _speed) * (1 - math.exp(-dt / _speedSmoothing));
+    final braking = math.max(0.0, (previousSpeed - _speed) / dt);
+    final widthTarget = _maxDeformation * (_speed / _speedForFullStretch).clamp(0.0, 1.0);
+    final heightTarget = _maxDeformation * (braking / _brakingForFullBounce).clamp(0.0, 1.0);
+    final settleSeconds = _settleTime.inMicroseconds / Duration.microsecondsPerSecond;
+    _width.advance(widthTarget, _widthFrequency, dt);
+    _height.advance(heightTarget, 12 / settleSeconds, dt);
+    // Start relaxing during the final braking phase, overlapping the tail of
+    // travel/bounce. A stationary tap still gets a visible, short press pulse.
+    if (_finishTap && _nearDestination && _pressure.value >= 0.9) {
+      _finishTap = false;
+      _pressureTarget = 0;
+    }
+    // One clock and retained velocity keep re-pressing/retargeting continuous.
+    _pressure.advance(
+      _pressureTarget,
+      _pressureTarget == 1 ? _pressFrequency : _releaseFrequency,
+      dt,
+    );
+    _dispersionMotion.advance(
+      _pressureTarget,
+      _pressureTarget == 1 ? _pressFrequency : _dispersionReleaseFrequency,
+      dt,
+    );
+    // Returning changes geometry, not optical power. Keep the last displayed
+    // lens until position, size and bounce have all returned to the selection.
+    if (_pressureTarget == 1) {
+      _glassStrength = math.max(_glassStrength, pressure);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+}
+
+/// Exact critically damped spring integration for a fixed target over dt.
+/// Positive bounded shape targets stay positive/bounded without a hard reset.
+class _LiquidSpring {
+  _LiquidSpring(this.value);
+
+  double value;
+  double velocity = 0;
+
+  void advance(double target, double frequency, double dt) {
+    final offset = value - target;
+    final momentum = velocity + frequency * offset;
+    final decay = math.exp(-frequency * dt);
+    value = target + (offset + momentum * dt) * decay;
+    velocity = (velocity - frequency * momentum * dt) * decay;
+  }
+
+  void reset(double position) {
+    value = position;
+    velocity = 0;
+  }
+}
+
+// ───────── Menu surface ─────────
+
+// Menu interaction and optics are isolated from WidgetLiquidGlass.
+class _LiquidNavigationSurface extends StatefulWidget {
+  const _LiquidNavigationSurface({
+    required this.width,
+    required this.height,
+    required this.itemCount,
+    required this.currentIndex,
+    required this.onTap,
+    required this.enableTouchFeedback,
+    required this.itemBuilder,
+    required this.background,
+  });
+
+  final double width;
+  final double height;
+  final int itemCount;
+  final int currentIndex;
+  final ValueChanged<int>? onTap;
+  final bool enableTouchFeedback;
+  final _ItemBuilder itemBuilder;
+  final Widget background;
+
+  @override
+  State<_LiquidNavigationSurface> createState() =>
+      _LiquidNavigationSurfaceState();
+}
+
+class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
+    with SingleTickerProviderStateMixin {
+  static const _highlightPressedScale = 1.112;
+  static const _selectionInset = 4.0;
+  static const _tapDuration = Duration(milliseconds: 220);
+  static const _dragSlop = 6.0;
+
+  final _menuKey = GlobalKey();
+  late final _LiquidNavigationMotion _motion;
+  int? _pointer;
+  Offset? _downPoint;
+  Duration? _downTime;
+  bool _dragging = false;
+  bool _reducedMotion = false;
+
+  bool get _motionEnabled =>
+      widget.enableTouchFeedback && widget.onTap != null && !_reducedMotion;
+  double get _itemWidth => widget.width / widget.itemCount;
+  double get _maximum => math.max(0, widget.itemCount - 1).toDouble();
+
+  double _highlightScale(double progress) =>
+      1 + (_highlightPressedScale - 1) * progress;
+
+  /// Đảo chỉ số theo hướng chữ (RTL) — phép đảo là đối xứng nên dùng được
+  /// cả hai chiều logical ⇄ physical.
+  double _mirror(BuildContext context, num index) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return (rtl ? widget.itemCount - 1 - index : index).toDouble();
+  }
+
+  // ───────── Lifecycle ─────────
+
+  @override
+  void initState() {
+    super.initState();
+    _motion = _LiquidNavigationMotion(
+      vsync: this,
+      position: widget.currentIndex.toDouble().clamp(0.0, _maximum),
+      maximum: _maximum,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = MediaQuery.disableAnimationsOf(context);
+    _configureMotion();
+  }
+
+  void _configureMotion({bool reset = false}) {
+    _motion.configure(maximum: _maximum, animated: _motionEnabled);
+    if (reset || !_motionEnabled) {
+      _motion.snapTo(widget.currentIndex.toDouble());
+    }
+  }
+
+  @override
+  void didUpdateWidget(_LiquidNavigationSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final geometryChanged =
+        oldWidget.itemCount != widget.itemCount ||
+            oldWidget.width != widget.width ||
+            oldWidget.height != widget.height;
+    final indexChanged = oldWidget.currentIndex != widget.currentIndex;
+
+    if (geometryChanged || widget.onTap == null || indexChanged) {
+      if (_pointer != null) _motion.release();
+      _clearPointer();
+    }
+    _configureMotion(reset: geometryChanged);
+    if (!geometryChanged && indexChanged) {
+      _motion.follow(widget.currentIndex.toDouble());
+    }
+  }
+
+  @override
+  void dispose() {
+    _clearPointer();
+    _motion.dispose();
+    super.dispose();
+  }
+
+  // ───────── Pointer handling ─────────
+
+  void _clearPointer() {
+    _pointer = null;
+    _downPoint = null;
+    _downTime = null;
+    _dragging = false;
+  }
+
+  double _positionAt(Offset globalPoint) {
+    final box = _menuKey.currentContext!.findRenderObject()! as RenderBox;
+    final index = box.globalToLocal(globalPoint).dx / _itemWidth - 0.5;
+    return _mirror(context, index).clamp(0.0, _maximum);
+  }
+
+  void _onDown(PointerDownEvent event) {
+    final blocked =
+        !mounted ||
+            _pointer != null ||
+            widget.onTap == null ||
+            (event.buttons & kPrimaryButton) == 0;
+    if (blocked) return;
+
+    setState(() {
+      _pointer = event.pointer;
+      _downPoint = event.position;
+      _downTime = event.timeStamp;
+      _dragging = false;
+    });
+    _motion.press();
+    _motion.follow(_positionAt(event.position));
+  }
+
+  void _onMove(PointerMoveEvent event) {
+    if (_pointer != event.pointer || !widget.enableTouchFeedback) return;
+    if (!_dragging && (event.position - _downPoint!).distance < _dragSlop) {
+      return;
+    }
+    _dragging = true;
+    _motion.follow(_positionAt(event.position), dragging: true);
+  }
+
+  void _onUp(PointerUpEvent event) {
+    if (_pointer != event.pointer) return;
+
+    final index = _positionAt(event.position).round();
+    final quickTap = !_dragging && _motionEnabled &&
+        event.timeStamp - _downTime! <= _tapDuration;
+    setState(_clearPointer);
+    _motion.follow(index.toDouble());
+    _motion.release(finishTravel: quickTap);
+    widget.onTap?.call(index);
+
+    // The parent still owns selection, including rejected changes.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resyncWithParent());
+  }
+
+  void _resyncWithParent() {
+    if (!mounted || _pointer != null) return;
+    final selected = widget.currentIndex.toDouble();
+    if (_motion.target != selected) _motion.follow(selected);
+  }
+
+  void _onCancel(PointerCancelEvent event) {
+    if (_pointer != event.pointer) return;
+    setState(_clearPointer);
+    _motion.release();
+    _motion.follow(widget.currentIndex.toDouble());
+  }
+
+  // ───────── Build ─────────
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.itemCount == 0) return const SizedBox.shrink();
+    return SizedBox(
+      width: widget.width,
+      height: widget.height,
+      child: _buildMenuFeedback(_buildInteractive()),
+    );
+  }
+
+  Widget _buildInteractive() {
+    return Listener(
+      key: _menuKey,
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _onDown,
+      onPointerMove: _onMove,
+      onPointerUp: _onUp,
+      onPointerCancel: _onCancel,
+      child: AnimatedBuilder(
+        animation: _motion,
+        builder: (context, _) => _buildSurface(context, _motion.pressure),
+      ),
+    );
+  }
+
+  Widget _buildMenuFeedback(Widget child) {
+    if (!widget.enableTouchFeedback || widget.onTap == null) return child;
+    return TouchReactiveSurface(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(100),
+      clipChild: false,
+      foregroundLighting: false,
+      glowOpacity: 0.2,
+      rimOpacity: 0.35,
+      rimWidth: 0.65,
+      pressedScale: 1.05,
+      maxStretch: 0.24,
+      pullSensitivity: 0.05,
+      pullResponseDuration: const Duration(milliseconds: 70),
+      bounceOnRelease: true,
+      child: child,
+    );
+  }
+
+  Widget _buildSurface(BuildContext context, double progress) {
+    final left = _mirror(context, _motion.position) * _itemWidth;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(child: widget.background),
+        _buildSelection(left, progress),
+        Positioned.fill(child: _buildItems(context, left, progress)),
+        _buildHighlight(left, progress, _motion.glassStrength),
+      ],
+    );
+  }
+
+  Widget _buildItems(BuildContext context, double left, double progress) {
+    final scale = _highlightScale(progress);
+    final bounds = _highlightBounds(left, progress);
+    final selection = Rect.fromCenter(
+      center: bounds.center,
+      width: bounds.width * _motion.scaleX * scale,
+      height: bounds.height * _motion.scaleY * scale,
+    );
+    return Row(
+      children: [
+        for (var index = 0; index < widget.itemCount; index++)
+          Expanded(
+            child: widget.itemBuilder(
+              context,
+              index,
+              _motion.position,
+              selection.shift(Offset(-_mirror(context, index) * _itemWidth, 0)),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSelection(double left, double progress) {
+    return Positioned(
+      left: left + _selectionInset,
+      top: _selectionInset,
+      width: math.max(0.0, _itemWidth - 2 * _selectionInset),
+      height: widget.height - 2 * _selectionInset,
+      child: IgnorePointer(
+        child: _buildDeformation(
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.14 * (1 - progress)),
+              borderRadius: BorderRadius.circular(100),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Rect _highlightBounds(double left, double progress) {
+    final inset = _selectionInset * (1 - progress);
+    return Rect.fromLTWH(
+      left + inset,
+      inset,
+      math.max(0, _itemWidth - 2 * inset),
+      math.max(0, widget.height - 2 * inset),
+    );
+  }
+
+  Widget _buildHighlight(double left, double progress, double glassStrength) {
+    return Positioned.fromRect(
+      rect: _highlightBounds(left, progress),
+      child: IgnorePointer(
+        child: _buildDeformation(
+          Transform.scale(
+            scale: _highlightScale(progress),
+            child: _NavigationGlass(
+              strength: glassStrength,
+              dispersionProgress: _motion.dispersionProgress,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDeformation(Widget child) {
+    return Transform(
+      alignment: Alignment.center,
+      transform: Matrix4.diagonal3Values(_motion.scaleX, _motion.scaleY, 1),
+      child: child,
+    );
+  }
+}
+
+// ───────── Highlight glass ─────────
+
+/// Nạp shader highlight một lần, dùng chung cho mọi instance.
+/// Lỗi thì reset cache (để lần sau thử lại) và ném lại cho nơi gọi báo lỗi.
+abstract final class _HighlightProgram {
+  static const _packageAsset = 'packages/core_bloc/shaders/liquid_navigation_highlight.frag';
+  static const _rootAsset = 'shaders/liquid_navigation_highlight.frag';
+
+  static Future<ui.FragmentProgram>? _future;
+  static ui.FragmentProgram? cached;
+
+  static Future<ui.FragmentProgram> load() {
+    return _future ??= ui.FragmentProgram.fromAsset(_packageAsset)
+        .onError<Exception>((_, _) => ui.FragmentProgram.fromAsset(_rootAsset))
+        .then((program) => cached = program)
+        .onError<Object>((error, stack) {
+      _future = null;
+      Error.throwWithStackTrace(error, stack);
+    });
+  }
+}
+
+class _NavigationGlass extends StatefulWidget {
+  const _NavigationGlass({
+    required this.strength,
+    required this.dispersionProgress,
+  });
+
+  final double strength;
+  final double dispersionProgress;
+
+  @override
+  State<_NavigationGlass> createState() => _NavigationGlassState();
+}
+
+class _NavigationGlassState extends State<_NavigationGlass> {
+  ui.FragmentShader? _shader;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!ui.ImageFilter.isShaderFilterSupported) return;
+
+    final program = _HighlightProgram.cached;
+    program != null
+        ? _shader = program.fragmentShader()
+        : unawaited(_HighlightProgram.load().then(_onLoaded, onError: _onLoadError));
+  }
+
+  void _onLoaded(ui.FragmentProgram program) {
+    if (!mounted) return;
+    setState(() => _shader = program.fragmentShader());
+  }
+
+  void _onLoadError(Object error, StackTrace stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        library: 'core_bloc menu highlight',
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _shader?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shader = _shader;
+    if (shader == null) return const SizedBox.expand();
+    return _NavigationGlassFilter(
+      shader: shader,
+      strength: widget.strength,
+      dispersionProgress: widget.dispersionProgress,
+      pixelRatio: View.of(context).devicePixelRatio,
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
+class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
+  const _NavigationGlassFilter({
+    required this.shader,
+    required this.strength,
+    required this.dispersionProgress,
+    required this.pixelRatio,
+    required super.child,
+  });
+
+  final ui.FragmentShader shader;
+  final double strength;
+  final double dispersionProgress;
+  final double pixelRatio;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNavigationGlass(shader, strength, dispersionProgress, pixelRatio);
+
+  @override
+  void updateRenderObject(
+      BuildContext context,
+      _RenderNavigationGlass renderObject,
+      ) {
+    renderObject.update(shader, strength, dispersionProgress, pixelRatio);
+  }
+}
+
+class _RenderNavigationGlass extends RenderProxyBox {
+  _RenderNavigationGlass(
+    this._shader, this._strength, this._dispersionProgress, this._pixelRatio,
+  );
+
+  static const _radius = BorderRadius.all(Radius.circular(100));
+  // One constant image scale throughout the body; no boundary scale ramp.
+  static const _imageScale = 0.88;
+  // Peak local stretch at the rim. 1 means no edge stretch; UVs keep their order.
+  static const _edgeZoom = 4.5;
+  // Bounded wavelength-power separation, independent of zoom saturation.
+  static const _dispersion = 1.18;
+  // Logical pixels inward from left/right and top/bottom, respectively.
+  // Zoom grows toward the silhouette only within this band. Zero disables
+  // the edge effects on that axis. Corners blend both widths.
+  static const _edgeWidthHorizontal = 15.0;
+  static const _edgeWidthVertical = 8.0;
+  // Maximum spiral blur radius in the edge band; zero disables blur.
+  static const _edgeBlur = 0.45;
+
+  ui.FragmentShader _shader;
+  double _strength;
+  double _dispersionProgress;
+  double _pixelRatio;
+  final _clipLayer = LayerHandle<ClipRectLayer>();
+  ui.ImageFilter? _filter;
+  List<double>? _lastValues;
+
+  void update(ui.FragmentShader shader, double strength,
+      double dispersionProgress, double pixelRatio) {
+    if (_shader != shader) _filter = null;
+    _shader = shader;
+    _strength = strength;
+    _dispersionProgress = dispersionProgress;
+    _pixelRatio = pixelRatio;
+    markNeedsPaint();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  @override
+  BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
+
+  /// Uniform của shader, bắt đầu từ chỉ số 2 (0 và 1 là kích thước ảnh nền).
+  List<double> _uniforms(Offset origin, double scaleX, double scaleY) {
+    final unit = math.max(1.0, size.shortestSide);
+    final corners = _radius.toRRect(Offset.zero & size).scaleRadii();
+    return <double>[
+      corners.tlRadiusX / unit,
+      corners.trRadiusX / unit,
+      corners.blRadiusX / unit,
+      corners.brRadiusX / unit,
+      _edgeWidthHorizontal / unit,
+      _edgeWidthVertical / unit,
+      1 + (_edgeZoom - 1) * _strength,
+      _dispersion * _dispersionProgress,
+      0,
+      0,
+      0,
+      0,
+      0.07 * _strength,
+      1 / unit,
+      origin.dx,
+      origin.dy,
+      size.width * _pixelRatio,
+      size.height * _pixelRatio,
+      scaleX,
+      scaleY,
+      1 - (1 - _imageScale) * _strength,
+      _edgeBlur * _strength,
+    ];
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (size.isEmpty) return;
+
+    final storage = getTransformTo(null).storage;
+    final origin = localToGlobal(Offset.zero) * _pixelRatio;
+    final values = _uniforms(
+      origin,
+      _axisScale(storage, 0),
+      _axisScale(storage, 4),
+    );
+
+    _refreshFilter(values);
+    _pushBackdropFilter(context, offset, paintChild: super.paint);
+  }
+
+  /// ImageFilter.shader chụp lại uniform tại thời điểm tạo, nên chỉ dựng lại
+  /// khi hình học hoặc cài đặt thay đổi; kéo thả vẫn cập nhật bình thường.
+  void _refreshFilter(List<double> values) {
+    if (_filter != null && listEquals(_lastValues, values)) return;
+
+    for (var index = 0; index < values.length; index++) {
+      _shader.setFloat(index + 2, values[index]);
+    }
+    _filter = ui.ImageFilter.shader(_shader);
+    _lastValues = values;
+  }
+
+  void _pushBackdropFilter(
+      PaintingContext context,
+      Offset offset, {
+        required PaintingContextCallback paintChild,
+      }) {
+    layer ??= BackdropFilterLayer();
+    final backdrop = layer!
+      ..filter = _filter
+      ..blendMode = BlendMode.srcOver;
+
+    // Keep source pixels available for the fixed body scale and edge blur,
+    // without filtering the whole screen for a small highlight.
+    final zoomMargin = (1 / _imageScale - 1) * size.longestSide * 0.5;
+    final margin = (70 * (1 + _dispersion) + zoomMargin + 3 * _edgeBlur + 2)
+        .ceilToDouble();
+    _clipLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      (Offset.zero & size).inflate(margin),
+          (ctx, off) => ctx.pushLayer(backdrop, paintChild, off),
+      oldLayer: _clipLayer.layer,
+    );
+  }
+
+  @override
+  void dispose() {
+    _clipLayer.layer = null;
+    super.dispose();
+  }
+}
