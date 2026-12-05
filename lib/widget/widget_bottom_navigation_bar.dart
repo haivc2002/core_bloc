@@ -421,18 +421,21 @@ class _LiquidNavigationMotion extends ChangeNotifier {
     _ticker = vsync.createTicker(_tick);
   }
 
-  static const _tapFrequency = 22.0;
+  // Angular frequencies (rad/s): higher values follow/settle sooner.
+  static const _tapFrequency = 26.0;
   static const _dragFrequency = 90.0;
   static const _widthFrequency = 40.0;
-  static const _pressFrequency = 28.0;
-  static const _releaseFrequency = 18.0;
+  static const _pressFrequency = 36.0;
+  static const _releaseFrequency = 28.0;
   static const _dispersionReleaseFrequency = 40.0;
-  // Approximate recovery time, not a delayed/separate bounce animation.
-  static const _settleTime = Duration(milliseconds: 700);
+  static const _bounceFrequency = 30.0;
+  static const _bounceDamping = 0.76;
+  static const _opticsReleaseFrequency = 80.0;
   static const _maxDeformation = 0.30;
-  static const _speedForFullStretch = 5.5;
+  static const _maxBounce = 0.12;
+  static const _speedForFullStretch = 8.0;
   static const _brakingForFullBounce = 30.0;
-  static const _speedSmoothing = 0.04;
+  static const _speedSmoothing = 0.02;
 
   late final Ticker _ticker;
   final _LiquidSpring _position;
@@ -440,10 +443,10 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   final _LiquidSpring _height = _LiquidSpring(0);
   final _LiquidSpring _pressure = _LiquidSpring(0);
   final _LiquidSpring _dispersionMotion = _LiquidSpring(0);
+  final _LiquidSpring _glass = _LiquidSpring(0);
   double _maximum;
   double _target;
   double _speed = 0;
-  double _glassStrength = 0;
   bool _animated = true;
   bool _dragging = false;
   double _pressureTarget = 0;
@@ -453,13 +456,13 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   double get position => _position.value;
   double get target => _target;
   double get pressure => _pressure.value.clamp(0.0, 1.0);
-  double get glassStrength => _glassStrength;
+  double get glassStrength => _glass.value;
   double get dispersionProgress => _dispersionMotion.value.clamp(0.0, 1.0);
   bool get _nearDestination =>
-      (_position.value - _target).abs() < 0.03 &&
-      _position.velocity.abs() < 0.6;
+      (_position.value - _target).abs() < 0.10 &&
+      _position.velocity.abs() < 2.5;
   double get width => _width.value.clamp(0.0, _maxDeformation);
-  double get height => _height.value.clamp(0.0, _maxDeformation);
+  double get height => _height.value.clamp(-0.035, _maxBounce);
   double get scaleX => (1 + width) / (1 + height);
   double get scaleY => 1 + height;
   double get _range => math.max(_maximum, 1.0);
@@ -471,6 +474,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
           _pressure.velocity.abs() < 0.001 &&
           (_dispersionMotion.value - _pressureTarget).abs() < 0.0002 &&
           _dispersionMotion.velocity.abs() < 0.001 &&
+          (_pressureTarget == 1 || glassStrength < 0.001) &&
           _position.velocity.abs() < 0.001 * _range &&
           _speed < 0.003 &&
           _width.value.abs() < 0.0002 &&
@@ -505,7 +509,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
     if (!_animated) return;
     // A fresh lens starts with its usual spectrum. Re-pressing a visible lens
     // keeps the current spectral value and velocity instead of flashing it on.
-    if (_glassStrength == 0) _dispersionMotion.reset(1);
+    if (glassStrength == 0) _dispersionMotion.reset(1);
     _finishTap = false;
     _pressureTarget = 1;
     _wake();
@@ -515,7 +519,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
     if (!_animated) return;
     _finishTap = finishTravel;
     _pressureTarget = finishTravel ? 1 : 0;
-    if (!finishTravel && _glassStrength == 0) _dispersionMotion.reset(0);
+    if (!finishTravel && glassStrength == 0) _dispersionMotion.reset(0);
     _wake();
   }
 
@@ -532,7 +536,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
     _height.reset(0);
     _pressure.reset(_pressureTarget);
     _dispersionMotion.reset(_pressureTarget);
-    _glassStrength = _pressureTarget;
+    _glass.reset(_pressureTarget);
     _speed = 0;
     _ticker.stop();
   }
@@ -566,13 +570,14 @@ class _LiquidNavigationMotion extends ChangeNotifier {
     _speed += (instantaneousSpeed - _speed) * (1 - math.exp(-dt / _speedSmoothing));
     final braking = math.max(0.0, (previousSpeed - _speed) / dt);
     final widthTarget = _maxDeformation * (_speed / _speedForFullStretch).clamp(0.0, 1.0);
-    final heightTarget = _maxDeformation * (braking / _brakingForFullBounce).clamp(0.0, 1.0);
-    final settleSeconds = _settleTime.inMicroseconds / Duration.microsecondsPerSecond;
+    final heightTarget = _maxBounce * (braking / _brakingForFullBounce).clamp(0.0, 1.0);
     _width.advance(widthTarget, _widthFrequency, dt);
-    _height.advance(heightTarget, 12 / settleSeconds, dt);
+    _height.advance(
+      heightTarget, _bounceFrequency, dt, dampingRatio: _bounceDamping,
+    );
     // Start relaxing during the final braking phase, overlapping the tail of
     // travel/bounce. A stationary tap still gets a visible, short press pulse.
-    if (_finishTap && _nearDestination && _pressure.value >= 0.9) {
+    if (_finishTap && _nearDestination && _pressure.value >= 0.85) {
       _finishTap = false;
       _pressureTarget = 0;
     }
@@ -587,10 +592,15 @@ class _LiquidNavigationMotion extends ChangeNotifier {
       _pressureTarget == 1 ? _pressFrequency : _dispersionReleaseFrequency,
       dt,
     );
-    // Returning changes geometry, not optical power. Keep the last displayed
-    // lens until position, size and bounce have all returned to the selection.
+    // Hold the optics while returning, then retract them over a few frames.
+    // Waiting for every spring's numerical tail used to end in a visible snap.
     if (_pressureTarget == 1) {
-      _glassStrength = math.max(_glassStrength, pressure);
+      if (pressure >= glassStrength) _glass.reset(pressure);
+    } else if (pressure < 0.035 &&
+        (_position.value - _target).abs() < 0.012 &&
+        width < 0.02 && height.abs() < 0.02) {
+      _glass.advance(0, _opticsReleaseFrequency, dt);
+      if (glassStrength < 0.001) _glass.reset(0);
     }
   }
 
@@ -601,16 +611,35 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   }
 }
 
-/// Exact critically damped spring integration for a fixed target over dt.
-/// Positive bounded shape targets stay positive/bounded without a hard reset.
+/// Exact spring integration, preserving position/velocity when retargeted.
+/// Position and pressure are critical; the shape can recoil through its rest.
 class _LiquidSpring {
   _LiquidSpring(this.value);
 
   double value;
   double velocity = 0;
 
-  void advance(double target, double frequency, double dt) {
+  void advance(
+    double target,
+    double frequency,
+    double dt, {
+    double dampingRatio = 1,
+  }) {
     final offset = value - target;
+    if (dampingRatio < 1) {
+      final decayRate = dampingRatio * frequency;
+      final oscillation = frequency * math.sqrt(1 - dampingRatio * dampingRatio);
+      final sine = math.sin(oscillation * dt);
+      final cosine = math.cos(oscillation * dt);
+      final momentum = (velocity + decayRate * offset) / oscillation;
+      final decay = math.exp(-decayRate * dt);
+      value = target + decay * (offset * cosine + momentum * sine);
+      velocity = decay * (
+        (oscillation * momentum - decayRate * offset) * cosine -
+        (oscillation * offset + decayRate * momentum) * sine
+      );
+      return;
+    }
     final momentum = velocity + frequency * offset;
     final decay = math.exp(-frequency * dt);
     value = target + (offset + momentum * dt) * decay;
@@ -764,7 +793,8 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       _dragging = false;
     });
     _motion.press();
-    _motion.follow(_positionAt(event.position));
+    // A tap has one destination. Only a drag follows fractional positions.
+    _motion.follow(_positionAt(event.position).roundToDouble());
   }
 
   void _onMove(PointerMoveEvent event) {
@@ -810,6 +840,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   Widget build(BuildContext context) {
     if (widget.itemCount == 0) return const SizedBox.shrink();
     return SizedBox(
+      key: _menuKey,
       width: widget.width,
       height: widget.height,
       child: _buildMenuFeedback(_buildInteractive()),
@@ -818,7 +849,6 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
 
   Widget _buildInteractive() {
     return Listener(
-      key: _menuKey,
       behavior: HitTestBehavior.opaque,
       onPointerDown: _onDown,
       onPointerMove: _onMove,
@@ -832,7 +862,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   }
 
   Widget _buildMenuFeedback(Widget child) {
-    if (!widget.enableTouchFeedback || widget.onTap == null) return child;
+    if (!_motionEnabled) return child;
     return TouchReactiveSurface(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(100),
@@ -1014,7 +1044,9 @@ class _NavigationGlassState extends State<_NavigationGlass> {
   @override
   Widget build(BuildContext context) {
     final shader = _shader;
-    if (shader == null) return const SizedBox.expand();
+    if (shader == null || widget.strength == 0) {
+      return const SizedBox.expand();
+    }
     return _NavigationGlassFilter(
       shader: shader,
       strength: widget.strength,
