@@ -10,10 +10,10 @@ import 'core_localizations_vi.dart';
 
 // ignore_for_file: type=lint
 
-/// Callers can lookup localized strings with an instance of CoreLocalizations
-/// returned by `CoreLocalizations.of(context)`.
+/// Callers can lookup localized strings with an instance of GlobalCoreLocalizations
+/// returned by `GlobalCoreLocalizations.of(context)`.
 ///
-/// Applications need to include `CoreLocalizations.delegate()` in their app's
+/// Applications need to include `GlobalCoreLocalizations.delegate()` in their app's
 /// `localizationDelegates` list, and the locales they support in the app's
 /// `supportedLocales` list. For example:
 ///
@@ -21,8 +21,8 @@ import 'core_localizations_vi.dart';
 /// import 'l10n/core_localizations.dart';
 ///
 /// return MaterialApp(
-///   localizationsDelegates: CoreLocalizations.localizationsDelegates,
-///   supportedLocales: CoreLocalizations.supportedLocales,
+///   localizationsDelegates: GlobalCoreLocalizations.localizationsDelegates,
+///   supportedLocales: GlobalCoreLocalizations.supportedLocales,
 ///   home: MyApplicationHome(),
 /// );
 /// ```
@@ -59,20 +59,23 @@ import 'core_localizations_vi.dart';
 /// Select and expand the newly-created Localizations item then, for each
 /// locale your application supports, add a new item and select the locale
 /// you wish to add from the pop-up menu in the Value field. This list should
-/// be consistent with the languages listed in the CoreLocalizations.supportedLocales
+/// be consistent with the languages listed in the GlobalCoreLocalizations.supportedLocales
 /// property.
-abstract class CoreLocalizations {
-  CoreLocalizations(String locale)
+abstract class GlobalCoreLocalizations {
+  GlobalCoreLocalizations(String locale)
     : localeName = intl.Intl.canonicalizedLocale(locale.toString());
 
   final String localeName;
 
-  static CoreLocalizations? of(BuildContext context) {
-    return Localizations.of<CoreLocalizations>(context, CoreLocalizations);
+  static GlobalCoreLocalizations? of(BuildContext context) {
+    return Localizations.of<GlobalCoreLocalizations>(
+      context,
+      GlobalCoreLocalizations,
+    );
   }
 
-  static const LocalizationsDelegate<CoreLocalizations> delegate =
-      _CoreLocalizationsDelegate();
+  static const LocalizationsDelegate<GlobalCoreLocalizations> delegate =
+      _GlobalCoreLocalizationsDelegate();
 
   /// A list of this localizations delegate along with the default localizations
   /// delegates.
@@ -165,14 +168,14 @@ abstract class CoreLocalizations {
   String get networkDisconnected;
 }
 
-class _CoreLocalizationsDelegate
-    extends LocalizationsDelegate<CoreLocalizations> {
-  const _CoreLocalizationsDelegate();
+class _GlobalCoreLocalizationsDelegate
+    extends LocalizationsDelegate<GlobalCoreLocalizations> {
+  const _GlobalCoreLocalizationsDelegate();
 
   @override
-  Future<CoreLocalizations> load(Locale locale) {
-    return SynchronousFuture<CoreLocalizations>(
-      lookupCoreLocalizations(locale),
+  Future<GlobalCoreLocalizations> load(Locale locale) {
+    return SynchronousFuture<GlobalCoreLocalizations>(
+      lookupGlobalCoreLocalizations(locale),
     );
   }
 
@@ -181,20 +184,20 @@ class _CoreLocalizationsDelegate
       <String>['en', 'vi'].contains(locale.languageCode);
 
   @override
-  bool shouldReload(_CoreLocalizationsDelegate old) => false;
+  bool shouldReload(_GlobalCoreLocalizationsDelegate old) => false;
 }
 
-CoreLocalizations lookupCoreLocalizations(Locale locale) {
+GlobalCoreLocalizations lookupGlobalCoreLocalizations(Locale locale) {
   // Lookup logic when only language code is specified.
   switch (locale.languageCode) {
     case 'en':
-      return CoreLocalizationsEn();
+      return GlobalCoreLocalizationsEn();
     case 'vi':
-      return CoreLocalizationsVi();
+      return GlobalCoreLocalizationsVi();
   }
 
   throw FlutterError(
-    'CoreLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'GlobalCoreLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
     'an issue with the localizations generation tool. Please file an issue '
     'on GitHub with a reproducible sample app and the gen-l10n configuration '
     'that was used.',

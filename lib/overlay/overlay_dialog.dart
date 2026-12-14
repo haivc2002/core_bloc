@@ -183,7 +183,8 @@ class OverlayDialog extends StatelessWidget {
 
   Widget _buildSurface(BuildContext context, Widget child) {
     final theme = Theme.of(context);
-    final color = theme.brightness == Brightness.dark
+    final isDark = theme.brightness == Brightness.dark;
+    final color = isDark
         ? const Color(0xFF1E1E1E)
         : const Color(0xFFE8E8E8);
     final type = roleUi.dialogType;
@@ -203,11 +204,11 @@ class OverlayDialog extends StatelessWidget {
             return WidgetLiquidGlass(
               borderRadius: _borderRadius,
               tint: (theme.dialogTheme.backgroundColor ?? color)
-                  .withValues(alpha: 0.65 * progress),
+                  .withValues(alpha: 0.5 * progress),
               blur: 4 * progress,
               refraction: 9 * progress,
               edgeWidth: 18,
-              lightRimIntensity: 0.04 * progress,
+              lightRimIntensity: (isDark ? 0.01 : 0.04) * progress,
               darkRimIntensity: 0.04 * progress,
               enableTouchFeedback: false,
               shadows: [

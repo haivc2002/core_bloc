@@ -43,6 +43,8 @@ class WidgetBottomNavigationBar extends StatelessWidget {
   final double iconSize;
   final double selectedFontSize;
   final double unselectedFontSize;
+  final TextStyle? selectedLabelStyle;
+  final TextStyle? unselectedLabelStyle;
 
   const WidgetBottomNavigationBar({
     super.key,
@@ -59,6 +61,8 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     this.iconSize = 24.0,
     this.selectedFontSize = 14.0,
     this.unselectedFontSize = 12.0,
+    this.selectedLabelStyle,
+    this.unselectedLabelStyle,
   });
 
   @override
@@ -72,13 +76,12 @@ class WidgetBottomNavigationBar extends StatelessWidget {
   // ───────── Classic ─────────
 
   static BottomNavigationBarItem _withEmptyLabel(BottomNavigationBarItem item) {
-    if (item.label != null) return item;
     return BottomNavigationBarItem(
       icon: item.icon,
       activeIcon: item.activeIcon,
-      label: '',
+      label: item.label ?? '',
       backgroundColor: item.backgroundColor,
-      tooltip: item.tooltip,
+      tooltip: '',
     );
   }
 
@@ -103,6 +106,8 @@ class WidgetBottomNavigationBar extends StatelessWidget {
         iconSize: iconSize,
         selectedFontSize: selectedFontSize,
         unselectedFontSize: unselectedFontSize,
+        selectedLabelStyle: selectedLabelStyle,
+        unselectedLabelStyle: unselectedLabelStyle,
       ),
     );
   }
@@ -125,9 +130,16 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     final hasLabels = Iterable<int>.generate(
       items.length,
     ).any((index) => _showLiquidLabel(context, index));
+    final barTheme = Theme.of(context).bottomNavigationBarTheme;
+    final selectedSize =
+        (selectedLabelStyle ?? barTheme.selectedLabelStyle)?.fontSize ??
+        selectedFontSize;
+    final unselectedSize =
+        (unselectedLabelStyle ?? barTheme.unselectedLabelStyle)?.fontSize ??
+        unselectedFontSize;
     final labelHeight = MediaQuery.textScalerOf(
       context,
-    ).scale(math.max(selectedFontSize, unselectedFontSize));
+    ).scale(math.max(selectedSize, unselectedSize));
     final height = hasLabels
         ? math.max(58.0, iconSize + labelHeight + 24)
         : math.max(54.0, iconSize + 24);
@@ -205,22 +217,19 @@ class WidgetBottomNavigationBar extends StatelessWidget {
         selected: index == selectedIndex,
         button: true,
         onTap: onTap == null ? null : () => onTap!(index),
-        child: Tooltip(
-          message: item.tooltip ?? item.label ?? '',
-          child: SizedBox(
-            height: height,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: _buildItemColumn(
-                  itemContext,
-                  item,
-                  selection,
-                  progress,
-                  colors,
-                  showLabel,
-                ),
+        child: SizedBox(
+          height: height,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: _buildItemColumn(
+                itemContext,
+                item,
+                selection,
+                progress,
+                colors,
+                showLabel,
               ),
             ),
           ),
@@ -257,26 +266,66 @@ class WidgetBottomNavigationBar extends StatelessWidget {
             selection: selection,
             progress: progress,
             activeChild: _buildLiquidLabel(
+              itemContext,
               item.label!,
               colors.active,
               progress,
+              isActive: true,
             ),
-            child: _buildLiquidLabel(item.label!, colors.inactive, progress),
+            child: _buildLiquidLabel(
+              itemContext,
+              item.label!,
+              colors.inactive,
+              progress,
+              isActive: false,
+            ),
           ),
         ],
       ],
     );
   }
 
-  Widget _buildLiquidLabel(String label, Color color, double progress) {
+  Widget _buildLiquidLabel(
+    BuildContext context,
+    String label,
+    Color color,
+    double progress, {
+    required bool isActive,
+  }) {
+    final theme = Theme.of(context);
+    final barTheme = theme.bottomNavigationBarTheme;
+    final rawSelectedStyle = selectedLabelStyle ?? barTheme.selectedLabelStyle;
+    final rawUnselectedStyle =
+        unselectedLabelStyle ?? barTheme.unselectedLabelStyle;
+
+    final selectedSize = rawSelectedStyle?.fontSize ?? selectedFontSize;
+    final unselectedSize = rawUnselectedStyle?.fontSize ?? unselectedFontSize;
+
+    final resolvedColor = isActive
+        ? (selectedItemColor ??
+            barTheme.selectedItemColor ??
+            rawSelectedStyle?.color ??
+            color)
+        : (unselectedItemColor ??
+            barTheme.unselectedItemColor ??
+            rawUnselectedStyle?.color ??
+            color);
+
+    final baseUnselected = (rawUnselectedStyle ?? const TextStyle()).copyWith(
+      fontSize: unselectedSize,
+    );
+    final baseSelected = (rawSelectedStyle ?? const TextStyle()).copyWith(
+      fontSize: selectedSize,
+    );
+    final lerpedStyle =
+        TextStyle.lerp(baseUnselected, baseSelected, progress) ??
+        const TextStyle();
+
     return Text(
       label,
       maxLines: 1,
       softWrap: false,
-      style: TextStyle(
-        color: color,
-        fontSize: ui.lerpDouble(unselectedFontSize, selectedFontSize, progress),
-      ),
+      style: lerpedStyle.copyWith(color: resolvedColor),
     );
   }
 }

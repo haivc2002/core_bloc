@@ -9,10 +9,10 @@ import '../l10n/core_localizations_vi.dart';
 class SessionExpiredException implements Exception {}
 
 mixin NetworkExceptionHandler {
-  CoreLocalizations get _messages {
+  GlobalCoreLocalizations get _messages {
     final context = coreNavigatorKey.currentContext;
     if (context != null) return context.coreMessage;
-    return CoreLocalizationsVi();
+    return GlobalCoreLocalizationsVi();
   }
 
   Future<Result<T>> handleRequest<T>(

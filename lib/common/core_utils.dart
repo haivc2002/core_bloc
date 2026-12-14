@@ -171,6 +171,10 @@ Future<void> coreBottomSheet({
     context: _currentContext,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
+    barrierColor: CupertinoDynamicColor.resolve(
+      kCupertinoModalBarrierColor,
+      _currentContext,
+    ),
     builder: (context) => OverlayBottom(
       title: title,
       body: body ?? const SizedBox(),

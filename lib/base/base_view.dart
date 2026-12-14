@@ -1,4 +1,4 @@
-import 'package:core_bloc/common/scaffold_extension.dart';
+import 'package:core_bloc/base/base_view_scope.dart';
 import 'package:core_bloc/core_bloc.dart';
 import 'package:flutter/material.dart';
 import 'package:meta/meta.dart';
@@ -10,8 +10,8 @@ abstract class BaseView extends StatefulWidget {
 
 abstract class BaseViewState<V extends BaseView, B extends BaseBloc, S>
     extends State<V> {
-  late        S state;
-  late final  B bloc;
+  late S state;
+  late final B bloc;
 
   bool _isArgsInitialized = false;
   VoidCallback? _closeConnectionSnackBar;
@@ -62,8 +62,9 @@ abstract class BaseViewState<V extends BaseView, B extends BaseBloc, S>
 
   @override
   void dispose() {
-    bloc.viewState.waitingForConnection
-        .removeListener(_updateConnectionSnackBar);
+    bloc.viewState.waitingForConnection.removeListener(
+      _updateConnectionSnackBar,
+    );
     final close = _closeConnectionSnackBar;
     if (close != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => close());
@@ -74,9 +75,11 @@ abstract class BaseViewState<V extends BaseView, B extends BaseBloc, S>
   @override
   @nonVirtual
   void setState(VoidCallback fn) {
-    throw UnsupportedError('To ensure consistency across the codebase, '
-        '`setState` should no longer be used. All state management and '
-        'UI updates must be handled through BLoC.');
+    throw UnsupportedError(
+      'To ensure consistency across the codebase, '
+      '`setState` should no longer be used. All state management and '
+      'UI updates must be handled through BLoC.',
+    );
   }
 
   // ───────── Connection snackbar ─────────
@@ -133,66 +136,22 @@ abstract class BaseViewState<V extends BaseView, B extends BaseBloc, S>
   }
 
   Widget? _statusViewOf(ViewStatusState viewState) => switch (viewState) {
-    ViewStateLoading() when enableListenBuilderLoading =>
-        buildLoadingView(),
-    ViewStateFailure() when enableListenBuilderError =>
-        buildFailureView(viewState),
+    ViewStateLoading() when enableListenBuilderLoading => buildLoadingView(),
+    ViewStateFailure() when enableListenBuilderError => buildFailureView(
+      viewState,
+    ),
     _ => null,
   };
 
   Widget _buildWithStatus(Widget? statusView) {
     final content = buildSuccessView();
-    if (content is! Scaffold) return _stackStatus(content, statusView);
-    return _buildScaffold(content, statusView);
-  }
-
-  Widget _buildScaffold(Scaffold scaffold, Widget? statusView) {
-    final autoExtend = roleUi.canExtendScaffoldBody(scaffold.body);
-    final extendBody = scaffold.extendBody ||
-        (autoExtend && roleUi.extendBodyFor(scaffold.bottomNavigationBar));
-    final extendBehindAppBar = scaffold.extendBodyBehindAppBar ||
-        (autoExtend && roleUi.extendBodyBehindAppBarFor(scaffold.appBar));
-    final body = scaffold.body;
-    final paddedBody = body is WidgetListView ? _padListBody(
-      body,
-      addTopInset: extendBehindAppBar && scaffold.appBar != null,
-    ) : body;
-
-    return scaffold.copyWith(
-      extendBody: extendBody,
-      extendBodyBehindAppBar: extendBehindAppBar,
-      body: ScaffoldListInsets(
-        avoidBottomBar: (extendBody && scaffold.bottomNavigationBar != null) ||
-            ScaffoldListInsets.avoidBottomBarOf(context),
-        child: _stackStatus(paddedBody, statusView),
-      ),
-    );
-  }
-
-  Widget _padListBody(WidgetListView list, {required bool addTopInset}) {
-    return Builder(
-      builder: (context) => list.copyWith(
-        padding: (list.padding ?? defPaddingListView).add(
-          EdgeInsets.only(
-            top: addTopInset ? MediaQuery.paddingOf(context).top : 0,
-            bottom: ScaffoldListInsets.bottomPaddingOf(context),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _stackStatus(Widget? body, Widget? statusView) {
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        Visibility(
-          visible: statusView == null,
-          maintainState: true,
-          child: body ?? const SizedBox.shrink(),
-        ),
-        if (statusView != null) Center(child: statusView),
-      ],
+    return BaseViewScope(
+      statusView: statusView,
+      // Preserve compatibility for existing views returning Scaffold directly.
+      // Nested scaffolds explicitly opt in with WidgetScaffold.
+      child: content is Scaffold
+          ? WidgetScaffold.fromScaffold(content)
+          : content,
     );
   }
 }

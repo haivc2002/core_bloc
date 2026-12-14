@@ -6,8 +6,8 @@ import 'core_localizations.dart';
 // ignore_for_file: type=lint
 
 /// The translations for English (`en`).
-class CoreLocalizationsEn extends CoreLocalizations {
-  CoreLocalizationsEn([String locale = 'en']) : super(locale);
+class GlobalCoreLocalizationsEn extends GlobalCoreLocalizations {
+  GlobalCoreLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
   String get unknownError => 'Something went wrong!';

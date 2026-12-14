@@ -46,7 +46,7 @@
      initialRoute: AppRouter.example, // Dùng route khởi động của app.
      onGenerateRoute: AppRouter.generateRoute,
      localizationsDelegates: const [
-       CoreLocalizations.delegate,
+       GlobalCoreLocalizations.delegate,
        GlobalMaterialLocalizations.delegate,
        GlobalWidgetsLocalizations.delegate,
        GlobalCupertinoLocalizations.delegate,

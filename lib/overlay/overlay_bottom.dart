@@ -61,12 +61,13 @@ class OverlayBottom extends StatelessWidget {
 
   Widget _buildSurface(BuildContext context, Widget child) {
     final theme = Theme.of(context);
-    final color = theme.brightness == Brightness.dark
+    final isDark = theme.brightness == Brightness.dark;
+    final color = isDark
         ? const Color(0xFF1E1E1E)
         : const Color(0xFFE8E8E8);
     final type = roleUi.bottomSheetType;
     return TouchReactiveSurface(
-      color: type == OverlayBottomType.classic ? color : Colors.transparent,
+      color: color,
       borderRadius: _borderRadius,
       pullSensitivity: 0.25,
       clipChild: type == OverlayBottomType.classic,
@@ -75,10 +76,10 @@ class OverlayBottom extends StatelessWidget {
         OverlayBottomType.liquidGlass => WidgetLiquidGlass(
           borderRadius: _borderRadius,
           tint: (theme.bottomSheetTheme.backgroundColor ?? color).withValues(
-            alpha: 0.8,
+            alpha: 0.5,
           ),
-          blur: 5,
-          // lightRimIntensity: 0.04,
+          blur: 4,
+          lightRimIntensity: isDark ? 0.01 : 0.07,
           // darkRimIntensity: 0.04,
           enableTouchFeedback: false,
           shadows: const [

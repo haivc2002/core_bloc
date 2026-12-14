@@ -6,8 +6,8 @@ import 'core_localizations.dart';
 // ignore_for_file: type=lint
 
 /// The translations for Vietnamese (`vi`).
-class CoreLocalizationsVi extends CoreLocalizations {
-  CoreLocalizationsVi([String locale = 'vi']) : super(locale);
+class GlobalCoreLocalizationsVi extends GlobalCoreLocalizations {
+  GlobalCoreLocalizationsVi([String locale = 'vi']) : super(locale);
 
   @override
   String get unknownError => 'Đã có lỗi xảy ra!';

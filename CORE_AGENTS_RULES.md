@@ -8,7 +8,7 @@
 - Tạo `lib/module/network_module.dart` với `static final NetworkService instance = NetworkService(baseUrl: ...)` trong `NetworkModule`. Dùng base URL theo môi trường. Cấu hình `NetworkAuthConfig` nếu có auth. Endpoint cần token dùng `withToken: true`.
 - Từ gốc app chạy `make module <feature>`. Scaffold tạo feature, `lib/dependence/injection.dart` nếu thiếu, tạo hoặc cập nhật `lib/router/app_router.dart`, sinh DI và Freezed. Kiểm tra log và file sinh. Các feature sau dùng chung bootstrap.
 - Trong `main.dart`, import `core_bloc.dart`, `flutter_localizations.dart`, DI và router của app. Gọi `WidgetsFlutterBinding.ensureInitialized()` → `Dependencies.initialized()` → `await Storage.initialized()` nếu dùng → khởi tạo registry đã sinh nếu dùng → `runApp`.
-- `MaterialApp` dùng `navigatorKey: coreNavigatorKey`, `onGenerateRoute: AppRouter.generateRoute`, `initialRoute: AppRouter.<route>`. Đăng ký `CoreLocalizations.delegate` và `.delegate` của `GlobalMaterialLocalizations`, `GlobalWidgetsLocalizations`, `GlobalCupertinoLocalizations`. Đặt `supportedLocales` và `locale` theo app, ví dụ hỗ trợ `vi` và `en`, mặc định `vi`.
+- `MaterialApp` dùng `navigatorKey: coreNavigatorKey`, `onGenerateRoute: AppRouter.generateRoute`, `initialRoute: AppRouter.<route>`. Đăng ký `GlobalCoreLocalizations.delegate` và `.delegate` của `GlobalMaterialLocalizations`, `GlobalWidgetsLocalizations`, `GlobalCupertinoLocalizations`. Đặt `supportedLocales` và `locale` theo app, ví dụ hỗ trợ `vi` và `en`, mặc định `vi`.
 
 ## Triển khai feature
 

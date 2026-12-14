@@ -4,8 +4,12 @@ import 'dart:io';
 
 Future<void> main(List<String> args) async {
   if (args.isEmpty) {
-    print('Usage: dart run core_bloc/lib/generator/generate_module.dart <module_name>');
-    print('Example: dart run core_bloc/lib/generator/generate_module.dart login');
+    print(
+      'Usage: dart run core_bloc/lib/generator/generate_module.dart <module_name>',
+    );
+    print(
+      'Example: dart run core_bloc/lib/generator/generate_module.dart login',
+    );
     return;
   }
 
@@ -36,7 +40,9 @@ Future<void> main(List<String> args) async {
   );
 
   // 2. Target directory: lib/feature/<module_name>/presentation
-  final presentationDir = Directory('${appRoot.path}/lib/feature/$snakeName/presentation');
+  final presentationDir = Directory(
+    '${appRoot.path}/lib/feature/$snakeName/presentation',
+  );
   if (!presentationDir.existsSync()) {
     presentationDir.createSync(recursive: true);
     print('Created directory: ${presentationDir.path}');
@@ -45,7 +51,8 @@ Future<void> main(List<String> args) async {
   // 3. Generate <module_name>_bloc.dart
   final blocFile = File('${presentationDir.path}/${snakeName}_bloc.dart');
   if (!blocFile.existsSync()) {
-    final blocContent = '''
+    final blocContent =
+        '''
 import 'package:core_bloc/core_bloc.dart';
 import 'package:$packageName/feature/$snakeName/domain/repositories/${snakeName}_repository.dart';
 import 'package:$packageName/feature/$snakeName/presentation/${snakeName}_state.dart';
@@ -68,7 +75,8 @@ class ${pascalName}Bloc extends BaseBloc<${pascalName}Event, ${pascalName}State>
   // 4. Generate <module_name>_event.dart
   final eventFile = File('${presentationDir.path}/${snakeName}_event.dart');
   if (!eventFile.existsSync()) {
-    final eventContent = '''
+    final eventContent =
+        '''
 part of '${snakeName}_bloc.dart';
 
 sealed class ${pascalName}Event {
@@ -82,7 +90,8 @@ sealed class ${pascalName}Event {
   // 5. Generate <module_name>_state.dart
   final stateFile = File('${presentationDir.path}/${snakeName}_state.dart');
   if (!stateFile.existsSync()) {
-    final stateContent = '''
+    final stateContent =
+        '''
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part '${snakeName}_state.freezed.dart';
@@ -119,7 +128,8 @@ abstract class ${pascalName}State with _\$${pascalName}State {
   // 6. Generate <module_name>_view.dart
   final viewFile = File('${presentationDir.path}/${snakeName}_view.dart');
   if (!viewFile.existsSync()) {
-    final viewContent = '''
+    final viewContent =
+        '''
 import 'package:core_bloc/core_bloc.dart';
 import 'package:flutter/material.dart';
 import 'package:$packageName/dependence/injection.dart';
@@ -147,7 +157,7 @@ class _${pascalName}ViewState extends BaseViewState<${pascalName}View, ${pascalN
 
   @override
   Widget buildSuccessView() {
-    return Scaffold(
+    return WidgetScaffold(
       body: Center(child: Text("$pascalName View")),
     );
   }
@@ -198,7 +208,9 @@ class _${pascalName}ViewState extends BaseViewState<${pascalName}View, ${pascalN
     print('       }) = _${pascalName}State;');
     print('');
     print('  2. Rebuild Freezed for this module only (faster):');
-    print('     dart run build_runner build --build-filter="lib/feature/$snakeName/presentation/**"');
+    print(
+      '     dart run build_runner build --build-filter="lib/feature/$snakeName/presentation/**"',
+    );
     print('');
     print('  3. Or run in watch mode (auto-rebuilds on save):');
     print('     dart run build_runner watch --delete-conflicting-outputs');
@@ -230,7 +242,10 @@ Directory findAppRoot() {
 String getPackageName(Directory appRoot) {
   final pubspecFile = File('${appRoot.path}/pubspec.yaml');
   if (pubspecFile.existsSync()) {
-    final match = RegExp(r'^name:\s*([a-zA-Z0-9_]+)', multiLine: true).firstMatch(pubspecFile.readAsStringSync());
+    final match = RegExp(
+      r'^name:\s*([a-zA-Z0-9_]+)',
+      multiLine: true,
+    ).firstMatch(pubspecFile.readAsStringSync());
     if (match != null) {
       return match.group(1)!;
     }
@@ -240,7 +255,10 @@ String getPackageName(Directory appRoot) {
 
 String toSnakeCase(String text) {
   return text
-      .replaceAllMapped(RegExp(r'([A-Z])'), (m) => '_${m.group(1)!.toLowerCase()}')
+      .replaceAllMapped(
+        RegExp(r'([A-Z])'),
+        (m) => '_${m.group(1)!.toLowerCase()}',
+      )
       .replaceAll(RegExp(r'^_+'), '')
       .replaceAll(RegExp(r'_+'), '_')
       .toLowerCase();
@@ -274,7 +292,8 @@ void updateAppRouter({
 }) {
   if (!routerFile.existsSync()) {
     routerFile.parent.createSync(recursive: true);
-    final initialContent = '''
+    final initialContent =
+        '''
 import 'package:flutter/material.dart';
 import 'package:$packageName/feature/$snakeName/presentation/${snakeName}_view.dart';
 
@@ -298,7 +317,8 @@ class AppRouter {
   var content = routerFile.readAsStringSync();
 
   // 1. Add import
-  final importStatement = "import 'package:$packageName/feature/$snakeName/presentation/${snakeName}_view.dart';";
+  final importStatement =
+      "import 'package:$packageName/feature/$snakeName/presentation/${snakeName}_view.dart';";
   if (!content.contains(importStatement)) {
     final lines = content.split('\n');
     int lastImportIndex = -1;
@@ -316,30 +336,36 @@ class AppRouter {
   }
 
   // 2. Add route constant
-  final constantDecl = '  static const String $camelName = "/${constantName}_VIEW";';
+  final constantDecl =
+      '  static const String $camelName = "/${constantName}_VIEW";';
   if (!content.contains('static const String $camelName')) {
     final classMatch = RegExp(r'class\s+AppRouter\s*\{').firstMatch(content);
     if (classMatch != null) {
       final insertIndex = classMatch.end;
-      content = content.substring(0, insertIndex) +
+      content =
+          content.substring(0, insertIndex) +
           '\n$constantDecl' +
           content.substring(insertIndex);
     }
   }
 
   // 3. Add switch case
-  final caseDecl = '      case $camelName:\n        return ${pascalName}View.router(settings);';
+  final caseDecl =
+      '      case $camelName:\n        return ${pascalName}View.router(settings);';
   if (!content.contains('case $camelName:')) {
     final defaultIndex = content.indexOf('default:');
     if (defaultIndex != -1) {
-      content = content.substring(0, defaultIndex) +
+      content =
+          content.substring(0, defaultIndex) +
           '$caseDecl\n' +
           content.substring(defaultIndex);
     } else {
-      final switchCloseMatch = RegExp(r'switch\s*\([^\)]*\)\s*\{([^}]*)\}').firstMatch(content);
+      final switchCloseMatch = RegExp(r'switch\s*\([^\)]*\)\s*\{([^}]*)\}')
+          .firstMatch(content);
       if (switchCloseMatch != null) {
         final endOfSwitch = switchCloseMatch.end - 1;
-        content = content.substring(0, endOfSwitch) +
+        content =
+            content.substring(0, endOfSwitch) +
             '$caseDecl\n    ' +
             content.substring(endOfSwitch);
       }
@@ -398,7 +424,9 @@ void generateCleanArchitecture({
   usecasesDir.createSync(recursive: true);
 
   // 1.1 domain/repositories/<name>_repository.dart
-  final domainRepoFile = File('${domainRepoDir.path}/${snakeName}_repository.dart');
+  final domainRepoFile = File(
+    '${domainRepoDir.path}/${snakeName}_repository.dart',
+  );
   if (!domainRepoFile.existsSync()) {
     domainRepoFile.writeAsStringSync('''
 abstract interface class ${pascalName}Repository {}
@@ -437,7 +465,9 @@ class ${pascalName}Remote {}
   }
 
   // 2.2 data/repositories/<name>_repository_impl.dart
-  final dataRepoFile = File('${dataRepoDir.path}/${snakeName}_repository_impl.dart');
+  final dataRepoFile = File(
+    '${dataRepoDir.path}/${snakeName}_repository_impl.dart',
+  );
   if (!dataRepoFile.existsSync()) {
     dataRepoFile.writeAsStringSync('''
 // ignore_for_file: unused_field
@@ -455,5 +485,3 @@ class ${pascalName}RepositoryImpl implements ${pascalName}Repository {
     print('Created: ${dataRepoFile.path}');
   }
 }
-
-

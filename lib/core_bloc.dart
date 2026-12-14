@@ -20,6 +20,7 @@ export 'widget/widget_wait.dart';
 export 'widget/widget_avatar.dart';
 export 'widget/widget_liquid_glass.dart';
 export 'widget/widget_layout.dart';
+export 'widget/widget_scaffold.dart';
 
 export 'package:get_it/get_it.dart';
 export 'package:injectable/injectable.dart';
