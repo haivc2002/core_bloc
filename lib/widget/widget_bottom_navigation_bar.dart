@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:core_bloc/common/liquid_backdrop_sampler.dart';
 import 'package:core_bloc/core_bloc.dart';
 import 'package:core_bloc/overlay/touch_reactive_surface.dart';
 import 'package:flutter/material.dart';
@@ -1031,7 +1032,8 @@ abstract final class _HighlightProgram {
   static Future<ui.FragmentProgram>? _future;
   static ui.FragmentProgram? cached;
 
-  static Future<ui.FragmentProgram> load() {
+  static Future<ui.FragmentProgram> load() async {
+    await LiquidBackdropSampler.ensureLoaded();
     return _future ??= ui.FragmentProgram.fromAsset(_packageAsset)
         .onError<Exception>((_, _) => ui.FragmentProgram.fromAsset(_rootAsset))
         .then((program) => cached = program)
@@ -1064,14 +1066,14 @@ class _NavigationGlassState extends State<_NavigationGlass> {
     if (!ui.ImageFilter.isShaderFilterSupported) return;
 
     final program = _HighlightProgram.cached;
-    program != null
-        ? _shader = program.fragmentShader()
+    program != null && LiquidBackdropSampler.isReady
+        ? _shader = LiquidBackdropSampler.createShader(program)
         : unawaited(_HighlightProgram.load().then(_onLoaded, onError: _onLoadError));
   }
 
   void _onLoaded(ui.FragmentProgram program) {
     if (!mounted) return;
-    setState(() => _shader = program.fragmentShader());
+    setState(() => _shader = LiquidBackdropSampler.createShader(program));
   }
 
   void _onLoadError(Object error, StackTrace stack) {
@@ -1247,9 +1249,22 @@ class _RenderNavigationGlass extends RenderProxyBox {
 
     // Keep source pixels available for the fixed body scale and edge blur,
     // without filtering the whole screen for a small highlight.
-    final zoomMargin = (1 / _imageScale - 1) * size.longestSide * 0.5;
-    final margin = (70 * (1 + _dispersion) + zoomMargin + 3 * _edgeBlur + 2)
-        .ceilToDouble();
+    final imageScale = 1 - (1 - _imageScale) * _strength;
+    final zoom = 1 + (_edgeZoom - 1) * _strength;
+    final amplitude = 1 - 1 / zoom;
+    final separation = 0.16 * _dispersion * _dispersionProgress * amplitude;
+    final redAmplitude = amplitude +
+        math.min(separation, math.max(0.0, 0.995 - amplitude));
+    final maxWidth = math.max(0.0, size.shortestSide * 0.5 - 1);
+    final edgeWidth = math.min(
+      math.max(_edgeWidthHorizontal, _edgeWidthVertical), maxWidth,
+    );
+    final zoomMargin = (1 / imageScale - 1) * size.longestSide * 0.5;
+    // The current bevel's displacement is bounded by 0.6 * edgeWidth, not the
+    // old Snell model's 70px depth. Include the disk radius and bilinear AA.
+    final bendMargin = 0.6 * edgeWidth * redAmplitude / imageScale;
+    final blurMargin = _edgeBlur * _strength * amplitude / imageScale;
+    final margin = (zoomMargin + bendMargin + blurMargin + 2).ceilToDouble();
     _clipLayer.layer = context.pushClipRect(
       needsCompositing,
       offset,

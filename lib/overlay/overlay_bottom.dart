@@ -67,7 +67,7 @@ class OverlayBottom extends StatelessWidget {
         : const Color(0xFFE8E8E8);
     final type = roleUi.bottomSheetType;
     return TouchReactiveSurface(
-      color: color,
+      // color: color,
       borderRadius: _borderRadius,
       pullSensitivity: 0.25,
       clipChild: type == OverlayBottomType.classic,
@@ -78,9 +78,9 @@ class OverlayBottom extends StatelessWidget {
           tint: (theme.bottomSheetTheme.backgroundColor ?? color).withValues(
             alpha: 0.5,
           ),
-          blur: 4,
+          blur: 5,
+          edgeWidth: 33,
           lightRimIntensity: isDark ? 0.01 : 0.07,
-          // darkRimIntensity: 0.04,
           enableTouchFeedback: false,
           shadows: const [
             BoxShadow(

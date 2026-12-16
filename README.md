@@ -245,25 +245,14 @@ Nút back vẫn dùng `Navigator.maybePop`. `automaticallyImplyLeading: false`
 vẫn tắt leading tự động; `leading` đã là `WidgetLiquidGlass` không bị bọc lần hai.
 Nền AppBar của liquid dùng màu `backgroundColor` hoặc màu AppBar từ theme.
 Opacity tăng mềm từ 0 ở đáy lên 0,4 ở trên, bao gồm vùng status bar.
-Bán kính blur tăng từ 0 lên Gaussian sigma 12 logical pixel trong 60% chiều cao
+Bán kính blur tăng từ 0 lên Gaussian sigma 6 logical pixel trong 60% chiều cao
 tính từ đáy; 40% phía trên giữ blur tối đa. Opacity màu vẫn chuyển trên toàn
 bộ chiều cao AppBar.
-Có thể cấu hình qua role, không cần sửa shader:
+Cấu hình hiện tại của `_LiquidAppBarBackground` trong
+`lib/widget/widget_appbar.dart` là sigma 6 và tỷ lệ chuyển tiếp 60/40.
+Các tham số nằm trong phần nội bộ này; `LiquidGlassRole` chọn kiểu giao diện,
+không có constructor `appBarSigma` / `appBarBlurStrength`.
 
-```dart
-CoreUiMode.initialized(
-  CoreUi.liquidGlass,
-  role: const LiquidGlassRole(appBarSigma: 20, appBarBlurStrength: 0.65),
-);
-```
-
-`appBarSigma`: sigma tối đa 0–64 logical pixel (0 bỏ blur).
-`appBarBlurStrength`: phần chiều cao tính từ đáy để đạt blur tối đa, trong
-khoảng `(0, 1]`; `0.65` tương ứng 65/35. Mặc định là sigma 12 và tỷ lệ 60/40.
-Bán kính lấy mẫu và vùng đệm tự tăng theo sigma; mức lớn sẽ tốn GPU hơn.
-
-Nền AppBar là phần nội bộ `_LiquidAppBarBackground` của `LiquidGlassRole`,
-đặt trong `lib/ui_control/src/liquid_appbar_background.dart`.
 Vùng nền kéo xuống thêm 24 logical pixel, không thay đổi chiều cao toolbar
 hay padding nội dung. Gaussian lọc dọc trước, ngang sau để mọi mẫu ngang dùng
 cùng bán kính tại hàng đó; tránh trộn các bán kính khác nhau trong vùng chuyển.
@@ -285,8 +274,7 @@ filter giữ chuyển sắc màu.
 Kiểu app bar (`WidgetAppbarType.classic` hoặc `WidgetAppbarType.liquidGlass`)
 luôn lấy từ `roleUi.appBarType`; `WidgetAppbar` không nhận tham số `type`.
 Role chỉ chọn kiểu và quyền tương tác; leading, nền blur và
-Hero được dựng trong widget. Nền shader riêng nằm ở
-`lib/common/liquid_appbar_background.dart`.
+Hero được dựng trong `lib/widget/widget_appbar.dart`.
 
 Khi chuyển màn hình, `WidgetAppbar` dựng một lớp kính
 chung cho Hero và chỉ cross-fade icon bên trong. Kính vẫn khúc xạ nền trực tiếp;
@@ -311,3 +299,30 @@ flutter run -t core_bloc/example/liquid_glass_demo.dart
 TODO: Tell users more about the package: where to find more information, how to
 contribute to the package, how to file issues, what response they can expect
 from the package authors, and more.
+
+### Chi phí GPU của liquid glass
+
+Liquid glass phải xử lý lại nền khi nội dung phía sau thay đổi. Cache shader
+và native filter tránh cấp phát lặp lại; chúng không biến khúc xạ/blur thành
+ảnh tĩnh miễn phí khi cuộn. Nhiều lớp kính chồng lên nhau, vùng lọc lớn, sigma
+cao và màn hình mật độ cao đều tăng chi phí. Thoroughbred không có các lượt
+lọc nền này nên nhẹ hơn.
+
+Sampler của các shader liquid dùng nội suy bilinear phần cứng qua
+`FragmentShader.setImageSampler(..., filterQuality: FilterQuality.low)`.
+Một ảnh trong suốt 1×1 dùng chung chỉ thiết lập sampling: engine thay sampler
+đầu tiên bằng nền sống khi thực thi `ImageFilter.shader`. Đây không phải ảnh
+chụp màn hình; không có readback hoặc ticker bổ sung. Cơ chế đã đối chiếu trên
+Flutter 3.47.1; khi nâng engine cần kiểm tra lại việc bảo toàn sampler descriptor.
+Gaussian AppBar gộp hai tap liền nhau khi vị trí nằm đúng tâm texel; vị trí lẻ
+vẫn giữ cách tính từng tap để không dịch ảnh.
+
+Highlight bottom navigation tính vùng đệm theo độ thu ảnh, độ uốn và bán kính
+blur thực tế, thay cho vùng 70px của mô hình khúc xạ cũ. Vùng lấy mẫu vẫn đủ
+cho tia khúc xạ; các hằng số hình ảnh, viền, sigma và tương tác không bị giảm.
+Highlight ở trạng thái nghỉ không tạo backdrop filter. Khúc xạ vẫn liên tục
+khi cuộn, không thay bằng ảnh nền tĩnh hoặc tắt khi đang chạm.
+
+Các thay đổi này giảm công việc dư thừa, không bảo đảm một nhiệt độ hay FPS
+cố định trên mọi thiết bị. So sánh bản Release trên cùng màn hình/nội dung;
+việc thiết bị nóng hơn còn phụ thuộc thời gian tải GPU và nhiệt độ ban đầu.

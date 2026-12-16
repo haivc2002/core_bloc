@@ -14,25 +14,14 @@ uniform sampler2D uBackdrop;
 
 out vec4 fragColor;
 
-vec4 readTexel(vec2 texel) {
-  vec2 uv = (clamp(texel, vec2(0.0), uSize - 1.0) + 0.5) / uSize;
+vec4 samplePixel(vec2 position) {
+  vec2 uv = clamp(position, vec2(0.5), uSize - 0.5) / uSize;
 #ifdef IMPELLER_TARGET_OPENGLES
 #ifndef IMPELLER_OPENGLES_UNFLIPPED_DEPRECATED
   uv.y = 1.0 - uv.y;
 #endif
 #endif
   return texture(uBackdrop, uv);
-}
-
-vec4 samplePixel(vec2 position) {
-  // Runtime shader samplers can be nearest-neighbor. Interpolate explicitly
-  // for fractional texel positions; integer-centered taps keep the fast path.
-  vec2 p = clamp(position - 0.5, vec2(0.0), uSize - 1.0);
-  vec2 base = floor(p);
-  vec2 f = fract(p);
-  if (f.x == 0.0 && f.y == 0.0) return readTexel(base);
-  return mix(mix(readTexel(base), readTexel(base + vec2(1, 0)), f.x),
-             mix(readTexel(base + vec2(0, 1)), readTexel(base + vec2(1, 1)), f.x), f.y);
 }
 
 void main() {
@@ -44,6 +33,10 @@ void main() {
     float depth = uBounds.y - (position.y - uOrigin.y);
     float coverage = smoothstep(0.0, 3.0 * uPixelRatio, depth);
     if (local.x < 0.0 || local.x > 1.0 || local.y < 0.0 || local.y > 1.0) coverage = 0.0;
+    if (coverage <= 0.0) {
+      fragColor = vec4(0.0);
+      return;
+    }
     vec4 resolved = samplePixel(position);
     if (uSigma <= 0.0) {
       float tintStrength = 1.0 - smoothstep(0.0, 1.0, clamp(local.y, 0.0, 1.0));
@@ -82,12 +75,25 @@ void main() {
     float ratioStep = gaussian * gaussian;
     float ratio = gaussian * ratioStep;
     float weight = gaussian;
-    for (int i = 1; i <= 192; i++) {
-      float distance = float(i);
-      if (distance > 3.0 * sigma) break;
-      vec2 offset = uAxis * distance;
+    // At texel centers, two neighbouring Gaussian taps are exactly one
+    // hardware-linear sample. Retain individual taps for fractional origins.
+    bool paired = all(equal(fract(position - 0.5), vec2(0.0)));
+    for (int i = 0; i < 192; i++) {
+      float distance = float(paired ? 2 * i + 1 : i + 1);
+      if (distance > min(192.0, 3.0 * sigma)) break;
       // Fade the truncated tail continuously as taps enter/leave the kernel.
       float tapWeight = weight * (1.0 - smoothstep(2.5, 3.0, distance / sigma));
+      float sampleDistance = distance;
+      if (paired) {
+        float nextWeight = weight * ratio;
+        float nextTap = nextWeight * (1.0 - smoothstep(2.5, 3.0, (distance + 1.0) / sigma));
+        float pairWeight = tapWeight + nextTap;
+        sampleDistance += nextTap / max(pairWeight, 0.000001);
+        tapWeight = pairWeight;
+        weight = nextWeight;
+        ratio *= ratioStep;
+      }
+      vec2 offset = uAxis * sampleDistance;
       vec4 a = samplePixel(position + offset);
       vec4 b = samplePixel(position - offset);
       sum += (a.rgb + b.rgb) * tapWeight;

@@ -46,18 +46,10 @@ vec2 backdropUV(vec2 uv) {
 }
 
 vec4 sampleBackdrop(vec2 position) {
-  // Honor the engine's GLES coordinate-unification flag (Flutter 3.44+).
-  // Explicit bilinear sampling: this SDK's implicit backdrop sampler is nearest.
-  vec2 pixel = clamp(position - 0.5, vec2(0.0), uSize - 1.0);
-  vec2 base = floor(pixel);
-  vec2 fraction = fract(pixel);
-  vec2 uv0 = (base + 0.5) / uSize;
-  vec2 uv1 = (min(base + 1.0, uSize - 1.0) + 0.5) / uSize;
-  return mix(
-    mix(texture(uBackdrop, backdropUV(uv0)), texture(uBackdrop, backdropUV(vec2(uv1.x, uv0.y))), fraction.x),
-    mix(texture(uBackdrop, backdropUV(vec2(uv0.x, uv1.y))), texture(uBackdrop, backdropUV(uv1)), fraction.x),
-    fraction.y
-  );
+  // Sampler zero uses FilterQuality.low, so the GPU interpolates once instead
+  // of emulating bilinear sampling with four texture reads in this shader.
+  vec2 pixel = clamp(position, vec2(0.5), uSize - 0.5);
+  return texture(uBackdrop, backdropUV(pixel / uSize));
 }
 
 void main() {

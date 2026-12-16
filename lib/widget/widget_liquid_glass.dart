@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:core_bloc/common/liquid_backdrop_sampler.dart';
 import 'package:core_bloc/overlay/touch_reactive_surface.dart';
 import 'package:core_bloc/ui_control/core_ui_mode.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -85,8 +86,8 @@ class _WidgetLiquidGlassState extends State<WidgetLiquidGlass> {
     super.initState();
     if (ui.ImageFilter.isShaderFilterSupported) {
       final program = _loadedProgram;
-      if (program != null) {
-        _shader = program.fragmentShader();
+      if (program != null && LiquidBackdropSampler.isReady) {
+        _shader = LiquidBackdropSampler.createShader(program);
       } else {
         unawaited(_loadShader());
       }
@@ -103,9 +104,12 @@ class _WidgetLiquidGlassState extends State<WidgetLiquidGlass> {
 
   Future<void> _loadShader() async {
     try {
+      await LiquidBackdropSampler.ensureLoaded();
       final program = await (_program ??= _loadProgram());
       _loadedProgram = program;
-      if (mounted) setState(() => _shader = program.fragmentShader());
+      if (mounted) {
+        setState(() => _shader = LiquidBackdropSampler.createShader(program));
+      }
     } catch (error, stack) {
       _program = null;
       _loadedProgram = null;

@@ -49,23 +49,17 @@ vec2 backdropUV(vec2 uv) {
 }
 
 vec4 sampleBackdrop(vec2 position) {
-  // Honor the engine's GLES coordinate-unification flag (Flutter 3.44+).
-  // Explicit bilinear sampling: this SDK's implicit backdrop sampler is nearest.
-  vec2 pixel = clamp(position - 0.5, vec2(0.0), uSize - 1.0);
-  vec2 base = floor(pixel);
-  vec2 fraction = fract(pixel);
-  vec2 uv0 = (base + 0.5) / uSize;
-  vec2 uv1 = (min(base + 1.0, uSize - 1.0) + 0.5) / uSize;
-  return mix(
-    mix(texture(uBackdrop, backdropUV(uv0)), texture(uBackdrop, backdropUV(vec2(uv1.x, uv0.y))), fraction.x),
-    mix(texture(uBackdrop, backdropUV(vec2(uv0.x, uv1.y))), texture(uBackdrop, backdropUV(uv1)), fraction.x),
-    fraction.y
-  );
+  // Sampler zero uses FilterQuality.low, so the GPU interpolates once instead
+  // of emulating bilinear sampling with four texture reads in this shader.
+  vec2 pixel = clamp(position, vec2(0.5), uSize - 0.5);
+  return texture(uBackdrop, backdropUV(pixel / uSize));
 }
 
 vec3 sampleSpectrum(vec2 redSource, vec2 greenSource, vec2 blueSource,
                     vec2 blurRadius) {
+  bool sameSource = all(equal(redSource, greenSource)) && all(equal(blueSource, greenSource));
   if (max(blurRadius.x, blurRadius.y) < 0.03) {
+    if (sameSource) return sampleBackdrop(greenSource).rgb;
     return vec3(sampleBackdrop(redSource).r, sampleBackdrop(greenSource).g,
                 sampleBackdrop(blueSource).b);
   }
@@ -78,6 +72,10 @@ vec3 sampleSpectrum(vec2 redSource, vec2 greenSource, vec2 blueSource,
     float r = sqrt((float(i) + 0.5) / float(PAIRS));
     float theta = float(i) * GOLDEN_ANGLE;
     vec2 jitter = vec2(cos(theta), sin(theta)) * r * blurRadius;
+    if (sameSource) {
+      color += sampleBackdrop(greenSource + jitter).rgb + sampleBackdrop(greenSource - jitter).rgb;
+      continue;
+    }
     color.r += sampleBackdrop(redSource + jitter).r + sampleBackdrop(redSource - jitter).r;
     color.g += sampleBackdrop(greenSource + jitter).g + sampleBackdrop(greenSource - jitter).g;
     color.b += sampleBackdrop(blueSource + jitter).b + sampleBackdrop(blueSource - jitter).b;
@@ -104,13 +102,6 @@ void main() {
   // scale accounts for touch stretching without changing the AA footprint.
   float aa = max(dot(abs(normal), 1.0 / panelScale), 0.5);
   float coverage = clamp(0.5 - d / aa, 0.0, 1.0);
-  // Unroll each straight edge before evaluating the corner lighting. A wide
-  // panel keeps a full top/bottom highlight; a tall one keeps full side strokes.
-  // For a circle there is no straight span, so its angular profile is unchanged.
-  vec2 sideRadii = p.x < 0.0 ? corners.xz : corners.yw;
-  float radius = min(p.y < 0.0 ? sideRadii.x : sideRadii.y,
-                     min(halfSize.x, halfSize.y));
-  vec2 cornerPosition = max(abs(p) - (halfSize - radius), vec2(0.0));
   // A continuous OUTER stroke: 0.5 logical px on the sides, 0.125 at
   // the top/bottom. The side weighting is smooth around the whole perimeter. Its
   // coverage never subtracts from the glass, preserving the circular body.
@@ -139,7 +130,7 @@ void main() {
   vec2 center = origin + uPanelSize * panelScale * 0.5;
   vec2 bodyVector = (position - center) / uImageScale;
   vec2 source = center + bodyVector;
-  vec3 color = sampleBackdrop(source).rgb;
+  vec3 color;
   if (edgeWidth > 0.0 && depth < edgeWidth) {
     float t = clamp(1.0 - depth / edgeWidth, 0.0, 1.0);
     float t2 = t * t;
@@ -166,6 +157,8 @@ void main() {
     vec2 blurRadius = panelScale * (uEdgeBlur * logicalPixel
                                   * effectFactor * amplitude) / uImageScale;
     color = sampleSpectrum(redSource, greenSource, blueSource, blurRadius);
+  } else {
+    color = sampleBackdrop(source).rgb;
   }
 
   // A live Impeller backdrop's alpha is not authored transparency: it may
@@ -173,6 +166,18 @@ void main() {
   // otherwise black refracted text can become a hole showing the old text.
   color = mix(color, uTint.rgb, uTint.a);
 
+  float whiteWidth = 0.85 * logicalPixel;
+  if (depth >= whiteWidth + 0.5 * aa) {
+    fragColor = vec4(color * coverage, coverage + sideAlpha);
+    return;
+  }
+  // Unroll each straight edge before evaluating the corner lighting. A wide
+  // panel keeps a full top/bottom highlight; a tall one keeps full side strokes.
+  // For a circle there is no straight span, so its angular profile is unchanged.
+  vec2 sideRadii = p.x < 0.0 ? corners.xz : corners.yw;
+  float radius = min(p.y < 0.0 ? sideRadii.x : sideRadii.y,
+                     min(halfSize.x, halfSize.y));
+  vec2 cornerPosition = max(abs(p) - (halfSize - radius), vec2(0.0));
   // Keep the broad angular spread of the top/bottom reflections, but confine
   // their radial profile to a crisp inner hairline rather than a milky band.
   float lightSpread = 1.08 * 1.4;
@@ -180,7 +185,6 @@ void main() {
   float horizontal = exp2(-8.0 * pow(cornerPosition.x / max(radius * lightSpread, 1.0), 2.0));
   float topLight = pow(max(-normal.y, 0.0), lightPower) * horizontal;
   float bottomLight = pow(max(normal.y, 0.0), lightPower) * horizontal;
-  float whiteWidth = 0.85 * logicalPixel;
   float rim = 1.0 - smoothstep(whiteWidth - 0.5 * aa, whiteWidth + 0.5 * aa, depth);
   // Concentrate the reflection in its narrow core. Zero still disables the
   // entire rim; a perceptual response keeps a thin highlight from washing out

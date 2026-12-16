@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:core_bloc/common/color_opacity.dart';
+import 'package:core_bloc/common/liquid_backdrop_sampler.dart';
 import 'package:core_bloc/widget/widget_liquid_glass.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
@@ -898,15 +899,15 @@ class _LiquidAppBarBackgroundState extends State<_LiquidAppBarBackground> {
   void initState() {
     super.initState();
     if (!ui.ImageFilter.isShaderFilterSupported) return;
-    _program != null
+    _program != null && LiquidBackdropSampler.isReady
         ? _createShaders(_program!)
         : _loadProgram().then(_onProgramLoaded, onError: _onProgramError);
   }
 
   void _createShaders(ui.FragmentProgram program) {
-    _shader = program.fragmentShader();
-    _horizontal = program.fragmentShader();
-    _resolve = program.fragmentShader();
+    _shader = LiquidBackdropSampler.createShader(program);
+    _horizontal = LiquidBackdropSampler.createShader(program);
+    _resolve = LiquidBackdropSampler.createShader(program);
   }
 
   void _onProgramLoaded(ui.FragmentProgram program) {
@@ -924,7 +925,8 @@ class _LiquidAppBarBackgroundState extends State<_LiquidAppBarBackground> {
     );
   }
 
-  static Future<ui.FragmentProgram> _loadProgram() {
+  static Future<ui.FragmentProgram> _loadProgram() async {
+    await LiquidBackdropSampler.ensureLoaded();
     return _programFuture ??= ui.FragmentProgram.fromAsset(_packageAssetName)
         .onError<Exception>((_, _) => ui.FragmentProgram.fromAsset(_assetName))
         .then((program) => _program = program)
