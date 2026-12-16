@@ -16,13 +16,12 @@ import 'package:flutter/gestures.dart' show kPrimaryButton;
 
 enum WidgetBottomNavigationBarType { classic, liquidGlass }
 
-typedef _ItemBuilder =
-Widget Function(
-    BuildContext context,
-    int index,
-    double position,
-    Rect selection,
-    );
+typedef _ItemBuilder = Widget Function(
+  BuildContext context,
+  int index,
+  double position,
+  RRect selection,
+);
 
 /// Hệ số co giãn của một trục (cột 0 cho X, cột 4 cho Y) từ ma trận thế giới.
 double _axisScale(Float64List m, int start) =>
@@ -90,9 +89,8 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     final hasAnyLabel = items.any((item) => item.label != null);
 
     return Theme(
-      data: Theme.of(
-        coreNavigatorKey.currentContext!,
-      ).copyWith(highlightColor: Colors.transparent),
+      data: Theme.of(coreNavigatorKey.currentContext!)
+          .copyWith(highlightColor: Colors.transparent),
       child: BottomNavigationBar(
         items: items.map(_withEmptyLabel).toList(growable: false),
         currentIndex: currentIndex,
@@ -128,9 +126,8 @@ class WidgetBottomNavigationBar extends StatelessWidget {
   }
 
   Widget _buildLiquidSurface(BuildContext context, BoxConstraints constraints) {
-    final hasLabels = Iterable<int>.generate(
-      items.length,
-    ).any((index) => _showLiquidLabel(context, index));
+    final hasLabels = Iterable<int>.generate(items.length)
+        .any((index) => _showLiquidLabel(context, index));
     final barTheme = Theme.of(context).bottomNavigationBarTheme;
     final selectedSize =
         (selectedLabelStyle ?? barTheme.selectedLabelStyle)?.fontSize ??
@@ -138,9 +135,8 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     final unselectedSize =
         (unselectedLabelStyle ?? barTheme.unselectedLabelStyle)?.fontSize ??
         unselectedFontSize;
-    final labelHeight = MediaQuery.textScalerOf(
-      context,
-    ).scale(math.max(selectedSize, unselectedSize));
+    final labelHeight = MediaQuery.textScalerOf(context)
+        .scale(math.max(selectedSize, unselectedSize));
     final height = hasLabels
         ? math.max(58.0, iconSize + labelHeight + 24)
         : math.max(54.0, iconSize + 24);
@@ -189,24 +185,24 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     final theme = Theme.of(context);
     final barTheme = theme.bottomNavigationBarTheme;
     return (
-    active:
-    selectedItemColor ??
-        barTheme.selectedItemColor ??
-        theme.colorScheme.primary,
-    inactive:
-    unselectedItemColor ??
-        barTheme.unselectedItemColor ??
-        theme.colorScheme.onSurfaceVariant,
+      active:
+          selectedItemColor ??
+          barTheme.selectedItemColor ??
+          theme.colorScheme.primary,
+      inactive:
+          unselectedItemColor ??
+          barTheme.unselectedItemColor ??
+          theme.colorScheme.onSurfaceVariant,
     );
   }
 
   Widget _buildLiquidItem(
-      BuildContext context,
-      int index,
-      double height,
-      double position,
-      Rect selection,
-      ) {
+    BuildContext context,
+    int index,
+    double height,
+    double position,
+    RRect selection,
+  ) {
     final item = items[index];
     final selectedIndex = position.round();
     final progress = (1 - (position - index).abs()).clamp(0.0, 1.0);
@@ -240,13 +236,13 @@ class WidgetBottomNavigationBar extends StatelessWidget {
   }
 
   Widget _buildItemColumn(
-      BuildContext itemContext,
-      BottomNavigationBarItem item,
-      Rect selection,
-      double progress,
-      ({Color active, Color inactive}) colors,
-      bool showLabel,
-      ) {
+    BuildContext itemContext,
+    BottomNavigationBarItem item,
+    RRect selection,
+    double progress,
+    ({Color active, Color inactive}) colors,
+    bool showLabel,
+  ) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -304,13 +300,13 @@ class WidgetBottomNavigationBar extends StatelessWidget {
 
     final resolvedColor = isActive
         ? (selectedItemColor ??
-            barTheme.selectedItemColor ??
-            rawSelectedStyle?.color ??
-            color)
+              barTheme.selectedItemColor ??
+              rawSelectedStyle?.color ??
+              color)
         : (unselectedItemColor ??
-            barTheme.unselectedItemColor ??
-            rawUnselectedStyle?.color ??
-            color);
+              barTheme.unselectedItemColor ??
+              rawUnselectedStyle?.color ??
+              color);
 
     final baseUnselected = (rawUnselectedStyle ?? const TextStyle()).copyWith(
       fontSize: unselectedSize,
@@ -348,7 +344,7 @@ class _NavigationIconReveal extends StatelessWidget {
   });
 
   final BuildContext itemContext;
-  final Rect selection;
+  final RRect selection;
   final Widget icon;
   final Widget activeIcon;
   final double iconSize;
@@ -391,7 +387,7 @@ class _NavigationContentReveal extends StatelessWidget {
   });
 
   final BuildContext itemContext;
-  final Rect selection;
+  final RRect selection;
   final double progress;
   final Widget child;
   final Widget activeChild;
@@ -432,7 +428,7 @@ class _NavigationIconClipper extends CustomClipper<Path> {
 
   final BuildContext itemContext;
   final BuildContext iconContext;
-  final Rect selection;
+  final RRect selection;
   final bool inside;
 
   @override
@@ -440,9 +436,9 @@ class _NavigationIconClipper extends CustomClipper<Path> {
     final itemBox = itemContext.findRenderObject()! as RenderBox;
     final iconBox = iconContext.findRenderObject()! as RenderBox;
     final itemToIcon = Matrix4.inverted(iconBox.getTransformTo(itemBox));
-    final radius = Radius.circular(selection.shortestSide / 2);
-    final aperture = (Path()..addRRect(RRect.fromRectAndRadius(selection, radius)))
-        .transform(itemToIcon.storage);
+    final aperture = (Path()..addRRect(selection)).transform(
+      itemToIcon.storage,
+    );
 
     if (inside) return aperture;
     return Path.combine(
@@ -460,77 +456,156 @@ class _NavigationIconClipper extends CustomClipper<Path> {
 
 /// One clock for position and deformation. Updating the destination never
 /// resets position, shape, or their velocities, including while being grabbed.
+///
+/// The highlight behaves like a mass of liquid with two edges:
+/// * the leading edge (front, along the travel direction) rides the position;
+/// * the trailing edge is a second mass tied to it by a critically damped
+///   spring, pushed by the inertial force −acceleration. Speeding up leaves it
+///   behind (longer); braking lets it keep coming (shorter, and taller to keep
+///   volume). Critical damping returns it once, with no overshoot or rebound.
+/// Edges are logical (index order); the surface mirrors them for RTL.
 class _LiquidNavigationMotion extends ChangeNotifier {
   _LiquidNavigationMotion({
     required TickerProvider vsync,
     required double position,
     required double maximum,
   }) : _maximum = math.max(0.0, maximum),
-        _position = _LiquidSpring(position),
-        _target = position {
+       _position = _LiquidSpring(position),
+       _target = position {
     _ticker = vsync.createTicker(_tick);
   }
 
   // Angular frequencies (rad/s): higher values follow/settle sooner.
-  static const _tapFrequency = 26.0;
+  // Travel is critically damped: it glides in and stops without overshoot.
+  static const _tapFrequency = 16.0;
   static const _dragFrequency = 90.0;
-  static const _widthFrequency = 40.0;
+
+  // Material.
   static const _pressFrequency = 36.0;
-  static const _releaseFrequency = 28.0;
+  static const _releaseFrequency = 12.0;
   static const _dispersionReleaseFrequency = 40.0;
-  static const _bounceFrequency = 30.0;
-  static const _bounceDamping = 0.76;
-  static const _opticsReleaseFrequency = 80.0;
-  static const _maxDeformation = 0.30;
-  static const _maxBounce = 0.12;
-  static const _speedForFullStretch = 8.0;
-  static const _brakingForFullBounce = 30.0;
-  static const _speedSmoothing = 0.02;
+  static const _opticsReleaseFrequency = 22.0;
+
+  // Lens size (geometry only), critically damped: no pop-and-settle.
+  static const _sizePressFrequency = 18.0;
+  static const _sizeReleaseFrequency = 11.0;
+
+  // Trailing edge: frequency sets how quickly it reacts and recovers
+  // (~0.85 s from a hard stop back to rest); inertia scales the push.
+  static const _edgeFrequency = 12.0;
+  static const _inertia = 1.0;
+  static const _accelerationSmoothing = 0.012;
+
+  // Which edge trails is remembered from the last real motion, so the
+  // recovery after a stop stays one-sided instead of drifting to the centre.
+  static const _directionRate = 200.0;
+  static const _directionSpeed = 0.3;
+
+  // Soft limits on the total change of width, in item widths.
+  static const _maxStretch = 0.30;
+  static const _maxSquash = 0.22;
+
+  // Height follows width: stretching thins it slightly; braking piles the
+  // liquid up, so squashing grows the height more than area alone would.
+  static const _thinningWhenStretched = 0.35;
+  static const _swellWhenSquashed = 1.5;
+
+  static const _edgeOvershoot = 0.08;
 
   late final Ticker _ticker;
   final _LiquidSpring _position;
-  final _LiquidSpring _width = _LiquidSpring(0);
-  final _LiquidSpring _height = _LiquidSpring(0);
+  final _LiquidSpring _startEdge = _LiquidSpring(0);
+  final _LiquidSpring _endEdge = _LiquidSpring(0);
   final _LiquidSpring _pressure = _LiquidSpring(0);
+  final _LiquidSpring _size = _LiquidSpring(0);
   final _LiquidSpring _dispersionMotion = _LiquidSpring(0);
   final _LiquidSpring _glass = _LiquidSpring(0);
   double _maximum;
   double _target;
-  double _speed = 0;
+  double _acceleration = 0;
+  // +1: moving toward higher indices (start edge trails), −1: the reverse.
+  double _direction = 0;
   bool _animated = true;
   bool _dragging = false;
   double _pressureTarget = 0;
   bool _finishTap = false;
   Duration _lastTick = Duration.zero;
 
-  double get position => _position.value;
+  double get position {
+    // Let the spring retain its momentum at an end item. A soft, bounded
+    // excursion replaces the hard position/velocity reset at the bar's edge.
+    if (_maximum == 0) return 0;
+    final value = _position.value;
+    if (value < 0) {
+      return -_edgeOvershoot * (1 - math.exp(value / _edgeOvershoot));
+    }
+    if (value > _maximum) {
+      return _maximum +
+          _edgeOvershoot * (1 - math.exp((_maximum - value) / _edgeOvershoot));
+    }
+    return value;
+  }
+
   double get target => _target;
   double get pressure => _pressure.value.clamp(0.0, 1.0);
-  double get glassStrength => _glass.value;
+
+  /// Geometry progress of the lens size (inset and pressed scale).
+  double get sizeProgress => _size.value.clamp(0.0, 1.0);
+  double get glassStrength => _glass.value.clamp(0.0, 1.0);
   double get dispersionProgress => _dispersionMotion.value.clamp(0.0, 1.0);
   bool get _nearDestination =>
       (_position.value - _target).abs() < 0.10 &&
       _position.velocity.abs() < 2.5;
-  double get width => _width.value.clamp(0.0, _maxDeformation);
-  double get height => _height.value.clamp(-0.035, _maxBounce);
-  double get scaleX => (1 + width) / (1 + height);
-  double get scaleY => 1 + height;
-  double get _range => math.max(_maximum, 1.0);
+
+  /// Edge displacements in item widths, in logical index order. A positive
+  /// value moves that edge toward higher indices. The total width change is
+  /// soft-limited while keeping the ratio between the two edges.
+  ({double start, double end}) get edges {
+    final start = _startEdge.value;
+    final end = _endEdge.value;
+    final strain = end - start;
+    if (strain.abs() < 1e-9) return (start: start, end: end);
+    final limited = strain > 0
+        ? _maxStretch * _tanh(strain / _maxStretch)
+        : -_maxSquash * _tanh(-strain / _maxSquash);
+    final factor = limited / strain;
+    return (start: start * factor, end: end * factor);
+  }
+
+  /// Width relative to rest (1 + change in item widths).
+  double get scaleX {
+    final e = edges;
+    return 1 + e.end - e.start;
+  }
+
+  double get scaleY {
+    final width = scaleX;
+    final exponent = width > 1 ? _thinningWhenStretched : _swellWhenSquashed;
+    return math.pow(width, -exponent).toDouble();
+  }
+
+  static double _tanh(double x) {
+    final e = math.exp(-2 * x.abs());
+    return x.sign * (1 - e) / (1 + e);
+  }
 
   bool get _atRest =>
-      (_position.value - _target).abs() < 0.0001 * _range &&
-          !_finishTap &&
-          (_pressure.value - _pressureTarget).abs() < 0.0002 &&
-          _pressure.velocity.abs() < 0.001 &&
-          (_dispersionMotion.value - _pressureTarget).abs() < 0.0002 &&
-          _dispersionMotion.velocity.abs() < 0.001 &&
-          (_pressureTarget == 1 || glassStrength < 0.001) &&
-          _position.velocity.abs() < 0.001 * _range &&
-          _speed < 0.003 &&
-          _width.value.abs() < 0.0002 &&
-          _width.velocity.abs() < 0.001 &&
-          _height.value.abs() < 0.0002 &&
-          _height.velocity.abs() < 0.001;
+      (_position.value - _target).abs() < 0.0001 * math.max(_maximum, 1.0) &&
+      !_finishTap &&
+      (_pressure.value - _pressureTarget).abs() < 0.0002 &&
+      _pressure.velocity.abs() < 0.001 &&
+      (_size.value - _pressureTarget).abs() < 0.0002 &&
+      _size.velocity.abs() < 0.001 &&
+      (_dispersionMotion.value - _pressureTarget).abs() < 0.0002 &&
+      _dispersionMotion.velocity.abs() < 0.001 &&
+      (_glass.value - _pressureTarget).abs() < 0.0002 &&
+      _glass.velocity.abs() < 0.001 &&
+      _position.velocity.abs() < 0.001 &&
+      _acceleration.abs() < 0.01 &&
+      _startEdge.value.abs() < 0.0002 &&
+      _startEdge.velocity.abs() < 0.002 &&
+      _endEdge.value.abs() < 0.0002 &&
+      _endEdge.velocity.abs() < 0.002;
 
   void configure({required double maximum, required bool animated}) {
     _maximum = math.max(0.0, maximum);
@@ -540,6 +615,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   void snapTo(double position) {
     _target = position.clamp(0.0, _maximum);
     _finishTap = false;
+    _dragging = false;
     _pressureTarget = 0;
     _settle();
     notifyListeners();
@@ -567,6 +643,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
 
   void release({bool finishTravel = false}) {
     if (!_animated) return;
+    _dragging = false;
     _finishTap = finishTravel;
     _pressureTarget = finishTravel ? 1 : 0;
     if (!finishTravel && glassStrength == 0) _dispersionMotion.reset(0);
@@ -582,23 +659,25 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   /// Đưa mọi thứ về trạng thái nghỉ tại `_target` và dừng ticker.
   void _settle() {
     _position.reset(_target);
-    _width.reset(0);
-    _height.reset(0);
+    _startEdge.reset(0);
+    _endEdge.reset(0);
     _pressure.reset(_pressureTarget);
+    _size.reset(_pressureTarget);
     _dispersionMotion.reset(_pressureTarget);
     _glass.reset(_pressureTarget);
-    _speed = 0;
+    _acceleration = 0;
+    _direction = 0;
     _ticker.stop();
   }
 
   void _tick(Duration elapsed) {
     var remaining =
-    ((elapsed - _lastTick).inMicroseconds / Duration.microsecondsPerSecond)
-        .clamp(0.0, 1.0);
+        ((elapsed - _lastTick).inMicroseconds / Duration.microsecondsPerSecond)
+            .clamp(0.0, 1.0);
     _lastTick = elapsed;
     if (remaining == 0) return;
 
-    // Bounded substeps keep the coupled braking force consistent at 60/120Hz.
+    // Bounded substeps keep the coupled inertial force consistent at 60/120Hz.
     // Each spring step itself is analytic and retains velocity.
     while (remaining > 0.000001) {
       final dt = math.min(remaining, 1 / 120);
@@ -610,48 +689,60 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   }
 
   void _advance(double dt) {
+    final previousVelocity = _position.velocity;
     _position.advance(_target, _dragging ? _dragFrequency : _tapFrequency, dt);
-    if (_position.value < 0 || _position.value > _maximum) {
-      // A boundary impact is absorbed by deformation instead of leaving the bar.
-      _position.reset(_position.value.clamp(0.0, _maximum));
+    final velocity = _position.velocity;
+    _acceleration +=
+        ((velocity - previousVelocity) / dt - _acceleration) *
+        (1 - math.exp(-dt / _accelerationSmoothing));
+
+    // Remember the travel direction while moving; hold it once stopped.
+    if (velocity != 0) {
+      final engagement = math.min(1.0, velocity.abs() / _directionSpeed);
+      _direction +=
+          (velocity.sign - _direction) *
+          (1 - math.exp(-dt * _directionRate * engagement));
     }
-    final previousSpeed = _speed;
-    final instantaneousSpeed = _position.velocity.abs() / _range;
-    _speed += (instantaneousSpeed - _speed) * (1 - math.exp(-dt / _speedSmoothing));
-    final braking = math.max(0.0, (previousSpeed - _speed) / dt);
-    final widthTarget = _maxDeformation * (_speed / _speedForFullStretch).clamp(0.0, 1.0);
-    final heightTarget = _maxBounce * (braking / _brakingForFullBounce).clamp(0.0, 1.0);
-    _width.advance(widthTarget, _widthFrequency, dt);
-    _height.advance(
-      heightTarget, _bounceFrequency, dt, dampingRatio: _bounceDamping,
-    );
+
+    // Inertial force on the trailing mass, as its rest displacement.
+    final push = -_inertia * _acceleration / (_edgeFrequency * _edgeFrequency);
+    _startEdge.advance(push * (1 + _direction) / 2, _edgeFrequency, dt);
+    _endEdge.advance(push * (1 - _direction) / 2, _edgeFrequency, dt);
+
     // Start relaxing during the final braking phase, overlapping the tail of
-    // travel/bounce. A stationary tap still gets a visible, short press pulse.
+    // travel. A stationary tap still gets a visible, short press pulse.
     if (_finishTap && _nearDestination && _pressure.value >= 0.85) {
       _finishTap = false;
       _pressureTarget = 0;
     }
     // One clock and retained velocity keep re-pressing/retargeting continuous.
+    final pressing = _pressureTarget == 1;
     _pressure.advance(
       _pressureTarget,
-      _pressureTarget == 1 ? _pressFrequency : _releaseFrequency,
+      pressing ? _pressFrequency : _releaseFrequency,
+      dt,
+    );
+    _size.advance(
+      _pressureTarget,
+      pressing ? _sizePressFrequency : _sizeReleaseFrequency,
       dt,
     );
     _dispersionMotion.advance(
       _pressureTarget,
-      _pressureTarget == 1 ? _pressFrequency : _dispersionReleaseFrequency,
+      pressing ? _pressFrequency : _dispersionReleaseFrequency,
       dt,
     );
-    // Hold the optics while returning, then retract them over a few frames.
-    // Waiting for every spring's numerical tail used to end in a visible snap.
-    if (_pressureTarget == 1) {
-      if (pressure >= glassStrength) _glass.reset(pressure);
-    } else if (pressure < 0.035 &&
-        (_position.value - _target).abs() < 0.012 &&
-        width < 0.02 && height.abs() < 0.02) {
-      _glass.advance(0, _opticsReleaseFrequency, dt);
-      if (glassStrength < 0.001) _glass.reset(0);
-    }
+
+    // Material and geometry relax together. Hold full optics at the start of
+    // return, then ease them out over its remaining span, not an end threshold.
+    // Advancing (rather than resetting) preserves velocity on interruption.
+    final t = ((pressure - 0.1) / 0.8).clamp(0.0, 1.0);
+    final glassTarget = pressing ? 1.0 : t * t * (3 - 2 * t);
+    _glass.advance(
+      glassTarget,
+      pressing ? _pressFrequency : _opticsReleaseFrequency,
+      dt,
+    );
   }
 
   @override
@@ -662,7 +753,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
 }
 
 /// Exact spring integration, preserving position/velocity when retargeted.
-/// Position and pressure are critical; the shape can recoil through its rest.
+/// Every caller uses it critically damped: nothing overshoots or rebounds.
 class _LiquidSpring {
   _LiquidSpring(this.value);
 
@@ -678,16 +769,17 @@ class _LiquidSpring {
     final offset = value - target;
     if (dampingRatio < 1) {
       final decayRate = dampingRatio * frequency;
-      final oscillation = frequency * math.sqrt(1 - dampingRatio * dampingRatio);
+      final oscillation =
+          frequency * math.sqrt(1 - dampingRatio * dampingRatio);
       final sine = math.sin(oscillation * dt);
       final cosine = math.cos(oscillation * dt);
       final momentum = (velocity + decayRate * offset) / oscillation;
       final decay = math.exp(-decayRate * dt);
       value = target + decay * (offset * cosine + momentum * sine);
-      velocity = decay * (
-        (oscillation * momentum - decayRate * offset) * cosine -
-        (oscillation * offset + decayRate * momentum) * sine
-      );
+      velocity =
+          decay *
+          ((oscillation * momentum - decayRate * offset) * cosine -
+              (oscillation * offset + decayRate * momentum) * sine);
       return;
     }
     final momentum = velocity + frequency * offset;
@@ -737,6 +829,28 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   static const _selectionInset = 4.0;
   static const _tapDuration = Duration(milliseconds: 220);
   static const _dragSlop = 6.0;
+  // iOS-like lift: faint, wide and only below. A negative spread pulls the
+  // shadow inside the silhouette so nothing shows above or beside it, and no
+  // dark band sits where the glass rim refracts just outside its edge.
+  static const _menuShadows = [
+    BoxShadow(
+      color: Color(0x0F000000),
+      blurRadius: 30,
+      spreadRadius: -6,
+      offset: Offset(0, 12),
+    ),
+  ];
+  static const _lensShadows = [
+    BoxShadow(
+      color: Color(0x2E000000),
+      blurRadius: 22,
+      spreadRadius: -10,
+      offset: Offset(0, 16),
+    ),
+  ];
+  // Where the lifted lens hangs past the menu, the page behind it takes the
+  // menu's shadow tone, so the glass refracts a darker backdrop there.
+  static const _lensBackdropTint = Color(0x0C000000);
 
   final _menuKey = GlobalKey();
   late final _LiquidNavigationMotion _motion;
@@ -792,8 +906,8 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     super.didUpdateWidget(oldWidget);
     final geometryChanged =
         oldWidget.itemCount != widget.itemCount ||
-            oldWidget.width != widget.width ||
-            oldWidget.height != widget.height;
+        oldWidget.width != widget.width ||
+        oldWidget.height != widget.height;
     final indexChanged = oldWidget.currentIndex != widget.currentIndex;
 
     if (geometryChanged || widget.onTap == null || indexChanged) {
@@ -831,9 +945,9 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   void _onDown(PointerDownEvent event) {
     final blocked =
         !mounted ||
-            _pointer != null ||
-            widget.onTap == null ||
-            (event.buttons & kPrimaryButton) == 0;
+        _pointer != null ||
+        widget.onTap == null ||
+        (event.buttons & kPrimaryButton) == 0;
     if (blocked) return;
 
     setState(() {
@@ -860,7 +974,9 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     if (_pointer != event.pointer) return;
 
     final index = _positionAt(event.position).round();
-    final quickTap = !_dragging && _motionEnabled &&
+    final quickTap =
+        !_dragging &&
+        _motionEnabled &&
         event.timeStamp - _downTime! <= _tapDuration;
     setState(_clearPointer);
     _motion.follow(index.toDouble());
@@ -906,7 +1022,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       onPointerCancel: _onCancel,
       child: AnimatedBuilder(
         animation: _motion,
-        builder: (context, _) => _buildSurface(context, _motion.pressure),
+        builder: (context, _) => _buildSurface(context, _motion.sizeProgress),
       ),
     );
   }
@@ -932,25 +1048,65 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
 
   Widget _buildSurface(BuildContext context, double progress) {
     final left = _mirror(context, _motion.position) * _itemWidth;
+    final lens = _highlightShape(context, left, progress);
+    final bar = Offset.zero & Size(widget.width, widget.height);
+    final menuShape = RRect.fromRectAndRadius(
+      bar,
+      Radius.circular(widget.height / 2),
+    );
     return Stack(
       clipBehavior: Clip.none,
       children: [
+        // A soft ambient shadow under the whole menu.
+        Positioned.fill(
+          // Not behind the lens: there the backdrop tint sets the tone, and
+          // stacking both made the part below the bar darker than the rest.
+          child: _OuterShadow(
+            shape: menuShape,
+            shadows: _menuShadows,
+            cutout: lens.shape,
+          ),
+        ),
         Positioned.fill(child: widget.background),
-        _buildSelection(left, progress),
-        Positioned.fill(child: _buildItems(context, left, progress)),
-        _buildHighlight(left, progress, _motion.glassStrength),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: _OutsideTintPainter(
+                area: lens.shape,
+                exclude: menuShape,
+                color: _lensBackdropTint.withValues(
+                  alpha: _lensBackdropTint.a * _motion.glassStrength,
+                ),
+              ),
+            ),
+          ),
+        ),
+        _buildSelection(lens),
+        // The lifted lens casts a clearer shadow, fading with its glass. It
+        // stays on the menu: outside it the backdrop tint already darkens the
+        // page, and stacking both would leave a darker patch at the bar's end.
+        Positioned.fill(
+          child: _OuterShadow(
+            shape: lens.shape,
+            within: menuShape,
+            shadows: [
+              for (final shadow in _lensShadows)
+                shadow.copyWith(
+                  color: shadow.color.withValues(
+                    alpha: shadow.color.a * _motion.glassStrength,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Positioned.fill(child: _buildItems(context, lens.shape)),
+        _buildHighlight(lens, _motion.glassStrength),
       ],
     );
   }
 
-  Widget _buildItems(BuildContext context, double left, double progress) {
-    final scale = _highlightScale(progress);
-    final bounds = _highlightBounds(left, progress);
-    final selection = Rect.fromCenter(
-      center: bounds.center,
-      width: bounds.width * _motion.scaleX * scale,
-      height: bounds.height * _motion.scaleY * scale,
-    );
+  /// Items keep their layout; only the reveal aperture follows the lens.
+  Widget _buildItems(BuildContext context, RRect shape) {
     return Row(
       children: [
         for (var index = 0; index < widget.itemCount; index++)
@@ -959,27 +1115,22 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
               context,
               index,
               _motion.position,
-              selection.shift(Offset(-_mirror(context, index) * _itemWidth, 0)),
+              shape.shift(Offset(-_mirror(context, index) * _itemWidth, 0)),
             ),
           ),
       ],
     );
   }
 
-  Widget _buildSelection(double left, double progress) {
-    return Positioned(
-      left: left + _selectionInset,
-      top: _selectionInset,
-      width: math.max(0.0, _itemWidth - 2 * _selectionInset),
-      height: widget.height - 2 * _selectionInset,
-      child: IgnorePointer(
-        child: _buildDeformation(
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.14 * (1 - progress)),
-              borderRadius: BorderRadius.circular(100),
-            ),
+  Widget _buildSelection(_LensShape lens) {
+    return _buildDeformed(
+      lens,
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(
+            alpha: 0.14 * (1 - _motion.glassStrength),
           ),
+          borderRadius: BorderRadius.circular(lens.rest.height / 2),
         ),
       ),
     );
@@ -995,30 +1146,193 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     );
   }
 
-  Widget _buildHighlight(double left, double progress, double glassStrength) {
+  /// The lens is the resting pill scaled per axis, like iOS: corners become
+  /// elliptical and the sides stay fully round. The two horizontal edges
+  /// still move independently, so the scale is anchored on a shifting centre
+  /// (the leading edge holds while the trailing edge catches up).
+  _LensShape _highlightShape(
+    BuildContext context,
+    double left,
+    double progress,
+  ) {
+    final bounds = _highlightBounds(left, progress);
+    final scale = _highlightScale(progress);
+    final rest = Size(bounds.width * scale, bounds.height * scale);
+    final height = rest.height * _motion.scaleY;
+    final edges = _motion.edges;
+    // Logical edges are in index order; RTL lays indices out right-to-left.
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final leftShift = (rtl ? -edges.end : edges.start) * _itemWidth;
+    final rightShift = (rtl ? -edges.start : edges.end) * _itemWidth;
+    final center = bounds.center;
+    final rect = Rect.fromLTRB(
+      center.dx - rest.width / 2 + leftShift,
+      center.dy - height / 2,
+      math.max(
+        center.dx - rest.width / 2 + leftShift,
+        center.dx + rest.width / 2 + rightShift,
+      ),
+      center.dy + height / 2,
+    );
+    final scaleX = rest.width == 0 ? 1.0 : rect.width / rest.width;
+    final scaleY = rest.height == 0 ? 1.0 : rect.height / rest.height;
+    final radius = rest.height / 2;
+    return (
+      shape: RRect.fromRectXY(
+        rect,
+        math.min(radius * scaleX, rect.width / 2),
+        radius * scaleY,
+      ),
+      rest: rest,
+      scaleX: scaleX,
+      scaleY: scaleY,
+    );
+  }
+
+  /// Lays the layer out at its resting size on the lens centre, then scales
+  /// it per axis, so its pill corners deform exactly like the reveal shape.
+  Widget _buildDeformed(_LensShape lens, Widget child) {
     return Positioned.fromRect(
-      rect: _highlightBounds(left, progress),
+      rect: Rect.fromCenter(
+        center: lens.shape.center,
+        width: lens.rest.width,
+        height: lens.rest.height,
+      ),
       child: IgnorePointer(
-        child: _buildDeformation(
-          Transform.scale(
-            scale: _highlightScale(progress),
-            child: _NavigationGlass(
-              strength: glassStrength,
-              dispersionProgress: _motion.dispersionProgress,
-            ),
-          ),
+        child: Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.diagonal3Values(lens.scaleX, lens.scaleY, 1),
+          child: child,
         ),
       ),
     );
   }
 
-  Widget _buildDeformation(Widget child) {
-    return Transform(
-      alignment: Alignment.center,
-      transform: Matrix4.diagonal3Values(_motion.scaleX, _motion.scaleY, 1),
-      child: child,
+  Widget _buildHighlight(_LensShape lens, double glassStrength) {
+    return _buildDeformed(
+      lens,
+      _NavigationGlass(
+        cornerRadius: lens.rest.height / 2,
+        strength: glassStrength,
+        dispersionProgress: _motion.dispersionProgress,
+      ),
     );
   }
+}
+
+typedef _LensShape = ({RRect shape, Size rest, double scaleX, double scaleY});
+
+/// Paints shadows only outside [shape]. Glass layers sample whatever is
+/// painted beneath them, so a shadow under the glass would darken its body;
+/// keeping the inside clear leaves only the natural darkening at the rim.
+class _OuterShadow extends StatelessWidget {
+  const _OuterShadow({
+    required this.shape,
+    required this.shadows,
+    this.within,
+    this.cutout,
+  });
+
+  final RRect shape;
+  final List<BoxShadow> shadows;
+
+  /// When set, the shadow is only painted inside this shape.
+  final RRect? within;
+
+  /// When set, the shadow is never painted inside this shape.
+  final RRect? cutout;
+
+  @override
+  Widget build(BuildContext context) {
+    if (shadows.every((shadow) => shadow.color.a == 0)) {
+      return const SizedBox.shrink();
+    }
+    return IgnorePointer(
+      child: CustomPaint(
+        painter: _OuterShadowPainter(shape, shadows, within, cutout),
+      ),
+    );
+  }
+}
+
+/// Fills [area] except where it overlaps [exclude]. Hard-edged on purpose: a
+/// blur would leak a dark halo past the lens onto the page and into the bar;
+/// the lens rim already softens the edge it refracts.
+class _OutsideTintPainter extends CustomPainter {
+  const _OutsideTintPainter({
+    required this.area,
+    required this.exclude,
+    required this.color,
+  });
+
+  final RRect area;
+  final RRect exclude;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (color.a == 0 || area.isEmpty) return;
+    final path = Path.combine(
+      PathOperation.difference,
+      Path()..addRRect(area),
+      Path()..addRRect(exclude),
+    );
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_OutsideTintPainter old) =>
+      old.area != area || old.exclude != exclude || old.color != color;
+}
+
+class _OuterShadowPainter extends CustomPainter {
+  const _OuterShadowPainter(this.shape, this.shadows, this.within, this.cutout);
+
+  final RRect shape;
+  final List<BoxShadow> shadows;
+  final RRect? within;
+  final RRect? cutout;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (shape.isEmpty) return;
+    final body = Path()..addRRect(shape);
+    final cutout = this.cutout;
+    if (cutout != null && !cutout.isEmpty) {
+      body.addRRect(cutout);
+    }
+    final reach = shadows.fold<double>(
+      0,
+      (reach, s) => math.max(
+        reach,
+        s.blurRadius * 2 + s.offset.distance + math.max(0.0, s.spreadRadius),
+      ),
+    );
+    canvas.save();
+    final within = this.within;
+    if (within != null) canvas.clipRRect(within);
+    canvas.clipPath(
+      Path.combine(
+        PathOperation.difference,
+        Path()..addRect(shape.outerRect.inflate(reach + 2)),
+        body,
+      ),
+    );
+    for (final shadow in shadows) {
+      canvas.drawRRect(
+        shape.inflate(shadow.spreadRadius).shift(shadow.offset),
+        shadow.toPaint(),
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OuterShadowPainter old) =>
+      old.shape != shape ||
+      old.within != within ||
+      old.cutout != cutout ||
+      !listEquals(old.shadows, shadows);
 }
 
 // ───────── Highlight glass ─────────
@@ -1026,7 +1340,8 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
 /// Nạp shader highlight một lần, dùng chung cho mọi instance.
 /// Lỗi thì reset cache (để lần sau thử lại) và ném lại cho nơi gọi báo lỗi.
 abstract final class _HighlightProgram {
-  static const _packageAsset = 'packages/core_bloc/shaders/liquid_navigation_highlight.frag';
+  static const _packageAsset =
+      'packages/core_bloc/shaders/liquid_navigation_highlight.frag';
   static const _rootAsset = 'shaders/liquid_navigation_highlight.frag';
 
   static Future<ui.FragmentProgram>? _future;
@@ -1038,18 +1353,20 @@ abstract final class _HighlightProgram {
         .onError<Exception>((_, _) => ui.FragmentProgram.fromAsset(_rootAsset))
         .then((program) => cached = program)
         .onError<Object>((error, stack) {
-      _future = null;
-      Error.throwWithStackTrace(error, stack);
-    });
+          _future = null;
+          Error.throwWithStackTrace(error, stack);
+        });
   }
 }
 
 class _NavigationGlass extends StatefulWidget {
   const _NavigationGlass({
+    required this.cornerRadius,
     required this.strength,
     required this.dispersionProgress,
   });
 
+  final double cornerRadius;
   final double strength;
   final double dispersionProgress;
 
@@ -1068,7 +1385,9 @@ class _NavigationGlassState extends State<_NavigationGlass> {
     final program = _HighlightProgram.cached;
     program != null && LiquidBackdropSampler.isReady
         ? _shader = LiquidBackdropSampler.createShader(program)
-        : unawaited(_HighlightProgram.load().then(_onLoaded, onError: _onLoadError));
+        : unawaited(
+            _HighlightProgram.load().then(_onLoaded, onError: _onLoadError),
+          );
   }
 
   void _onLoaded(ui.FragmentProgram program) {
@@ -1100,6 +1419,7 @@ class _NavigationGlassState extends State<_NavigationGlass> {
     }
     return _NavigationGlassFilter(
       shader: shader,
+      cornerRadius: widget.cornerRadius,
       strength: widget.strength,
       dispersionProgress: widget.dispersionProgress,
       pixelRatio: View.of(context).devicePixelRatio,
@@ -1111,6 +1431,7 @@ class _NavigationGlassState extends State<_NavigationGlass> {
 class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
   const _NavigationGlassFilter({
     required this.shader,
+    required this.cornerRadius,
     required this.strength,
     required this.dispersionProgress,
     required this.pixelRatio,
@@ -1118,31 +1439,47 @@ class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
   });
 
   final ui.FragmentShader shader;
+  final double cornerRadius;
   final double strength;
   final double dispersionProgress;
   final double pixelRatio;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderNavigationGlass(shader, strength, dispersionProgress, pixelRatio);
+      _RenderNavigationGlass(
+        shader,
+        cornerRadius,
+        strength,
+        dispersionProgress,
+        pixelRatio,
+      );
 
   @override
   void updateRenderObject(
-      BuildContext context,
-      _RenderNavigationGlass renderObject,
-      ) {
-    renderObject.update(shader, strength, dispersionProgress, pixelRatio);
+    BuildContext context,
+    _RenderNavigationGlass renderObject,
+  ) {
+    renderObject.update(
+      shader,
+      cornerRadius,
+      strength,
+      dispersionProgress,
+      pixelRatio,
+    );
   }
 }
 
 class _RenderNavigationGlass extends RenderProxyBox {
   _RenderNavigationGlass(
-    this._shader, this._strength, this._dispersionProgress, this._pixelRatio,
+    this._shader,
+    this._cornerRadius,
+    this._strength,
+    this._dispersionProgress,
+    this._pixelRatio,
   );
 
-  static const _radius = BorderRadius.all(Radius.circular(100));
   // One constant image scale throughout the body; no boundary scale ramp.
-  static const _imageScale = 0.88;
+  static const _imageScale = 0.92;
   // Peak local stretch at the rim. 1 means no edge stretch; UVs keep their order.
   static const _edgeZoom = 4.5;
   // Bounded wavelength-power separation, independent of zoom saturation.
@@ -1156,6 +1493,7 @@ class _RenderNavigationGlass extends RenderProxyBox {
   static const _edgeBlur = 0.45;
 
   ui.FragmentShader _shader;
+  double _cornerRadius;
   double _strength;
   double _dispersionProgress;
   double _pixelRatio;
@@ -1163,10 +1501,16 @@ class _RenderNavigationGlass extends RenderProxyBox {
   ui.ImageFilter? _filter;
   List<double>? _lastValues;
 
-  void update(ui.FragmentShader shader, double strength,
-      double dispersionProgress, double pixelRatio) {
+  void update(
+    ui.FragmentShader shader,
+    double cornerRadius,
+    double strength,
+    double dispersionProgress,
+    double pixelRatio,
+  ) {
     if (_shader != shader) _filter = null;
     _shader = shader;
+    _cornerRadius = cornerRadius;
     _strength = strength;
     _dispersionProgress = dispersionProgress;
     _pixelRatio = pixelRatio;
@@ -1182,7 +1526,9 @@ class _RenderNavigationGlass extends RenderProxyBox {
   /// Uniform của shader, bắt đầu từ chỉ số 2 (0 và 1 là kích thước ảnh nền).
   List<double> _uniforms(Offset origin, double scaleX, double scaleY) {
     final unit = math.max(1.0, size.shortestSide);
-    final corners = _radius.toRRect(Offset.zero & size).scaleRadii();
+    final corners = BorderRadius.circular(_cornerRadius)
+        .toRRect(Offset.zero & size)
+        .scaleRadii();
     return <double>[
       corners.tlRadiusX / unit,
       corners.trRadiusX / unit,
@@ -1238,10 +1584,10 @@ class _RenderNavigationGlass extends RenderProxyBox {
   }
 
   void _pushBackdropFilter(
-      PaintingContext context,
-      Offset offset, {
-        required PaintingContextCallback paintChild,
-      }) {
+    PaintingContext context,
+    Offset offset, {
+    required PaintingContextCallback paintChild,
+  }) {
     layer ??= BackdropFilterLayer();
     final backdrop = layer!
       ..filter = _filter
@@ -1253,11 +1599,12 @@ class _RenderNavigationGlass extends RenderProxyBox {
     final zoom = 1 + (_edgeZoom - 1) * _strength;
     final amplitude = 1 - 1 / zoom;
     final separation = 0.16 * _dispersion * _dispersionProgress * amplitude;
-    final redAmplitude = amplitude +
-        math.min(separation, math.max(0.0, 0.995 - amplitude));
+    final redAmplitude =
+        amplitude + math.min(separation, math.max(0.0, 0.995 - amplitude));
     final maxWidth = math.max(0.0, size.shortestSide * 0.5 - 1);
     final edgeWidth = math.min(
-      math.max(_edgeWidthHorizontal, _edgeWidthVertical), maxWidth,
+      math.max(_edgeWidthHorizontal, _edgeWidthVertical),
+      maxWidth,
     );
     final zoomMargin = (1 / imageScale - 1) * size.longestSide * 0.5;
     // The current bevel's displacement is bounded by 0.6 * edgeWidth, not the
@@ -1269,7 +1616,7 @@ class _RenderNavigationGlass extends RenderProxyBox {
       needsCompositing,
       offset,
       (Offset.zero & size).inflate(margin),
-          (ctx, off) => ctx.pushLayer(backdrop, paintChild, off),
+      (ctx, off) => ctx.pushLayer(backdrop, paintChild, off),
       oldLayer: _clipLayer.layer,
     );
   }

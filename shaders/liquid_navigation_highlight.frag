@@ -24,19 +24,57 @@ uniform sampler2D uBackdrop;
 
 out vec4 fragColor;
 
-float glassDistance(vec2 p, vec2 halfSize, vec4 corners) {
+// Continuous ("squircle") corners, as on iOS. A circular arc meets the
+// straight edge with a jump in curvature, which the normal-driven refraction
+// turns into a kink and a rainbow blob at the join. A superellipse corner
+// keeps the same silhouette within a pixel or two but its curvature eases to
+// zero into the straight edge, so the rim light and spectrum flow along it.
+const float CORNER_EXPONENT = 2.2;
+
+// Inner contour shadow, as iOS draws inside its glass: a slim dark band that
+// follows the outline a little way in, with normal bright glass between it
+// and the rim. It sits deepest under the top edge, runs down the sides and
+// fades out toward the bottom. Logical px.
+const float INNER_SHADOW_OFFSET = 5.0;   // band drops this much below the top
+const float INNER_SHADOW_INSET = 5.0;    // gap between rim and band centre
+const float INNER_SHADOW_WIDTH = 4.5;    // band softness (Gaussian radius)
+const float INNER_SHADOW_OPACITY = 0.038;
+// uRim is 0.07 at full glass; it fades the shade in and out with the lens.
+const float RIM_AT_FULL_GLASS = 0.07;
+const float CORNER_EXTENT = 1.1;
+
+float cornerRadius(vec2 p, vec2 halfSize, vec4 corners) {
   vec2 side = p.x < 0.0 ? corners.xz : corners.yw;
-  float radius = min(p.y < 0.0 ? side.x : side.y, min(halfSize.x, halfSize.y));
-  vec2 q = abs(p) - halfSize + radius;
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  return min(p.y < 0.0 ? side.x : side.y, min(halfSize.x, halfSize.y));
 }
 
-vec2 glassNormal(vec2 p, vec2 halfSize, vec4 corners) {
-  vec2 side = p.x < 0.0 ? corners.xz : corners.yw;
-  float radius = min(p.y < 0.0 ? side.x : side.y, min(halfSize.x, halfSize.y));
-  vec2 q = abs(p) - halfSize + radius;
-  if (q.x > 0.0 && q.y > 0.0) return normalize(q) * sign(p);
-  return q.x > q.y ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y));
+// Semi-axes of the corner curve along x and y, bounded by the panel.
+vec2 cornerExtent(float radius, vec2 halfSize) {
+  return max(min(vec2(radius * CORNER_EXTENT), halfSize), vec2(0.0001));
+}
+
+// x: signed distance (first-order for the corner curve), yz: outward normal.
+vec3 glassShape(vec2 p, vec2 halfSize, vec4 corners) {
+  vec2 extent = cornerExtent(cornerRadius(p, halfSize, corners), halfSize);
+  vec2 a = abs(p);
+  vec2 q = a - (halfSize - extent);
+  if (q.x > 0.0 && q.y > 0.0) {
+    vec2 u = q / extent;
+    float n = CORNER_EXPONENT;
+    float s = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
+    vec2 g = vec2(pow(u.x, n - 1.0) / extent.x, pow(u.y, n - 1.0) / extent.y)
+           * pow(max(s, 1e-4), 1.0 - n);
+    float gl = length(g);
+    if (gl < 1e-6) {
+      return vec3(-min(extent.x, extent.y), normalize(sign(p)));
+    }
+    float d = (s - 1.0) / max(gl, 1.0 / max(extent.x, extent.y));
+    return vec3(d, g / gl * sign(p));
+  }
+  float d = max(a.x - halfSize.x, a.y - halfSize.y);
+  vec2 normal = a.x - halfSize.x > a.y - halfSize.y
+      ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y));
+  return vec3(d, normal);
 }
 
 vec2 backdropUV(vec2 uv) {
@@ -92,11 +130,12 @@ void main() {
   vec2 p = (position - origin) / panelScale - uPanelSize * 0.5;
   vec2 halfSize = uPanelSize * 0.5;
   vec4 corners = uCorners * unit;
-  float d = glassDistance(p, halfSize, corners);
+  vec3 shape = glassShape(p, halfSize, corners);
+  float d = shape.x;
   // Keep the source large enough for refracted rays to sample beyond the
   // silhouette. Only the thin side strokes extend outside the glass.
   float logicalPixel = max(uPixel * unit, 1.0);
-  vec2 normal = glassNormal(p, halfSize, corners);
+  vec2 normal = shape.yz;
   // Project one device pixel onto the SDF normal. Using a logical pixel here
   // softened hairlines over several physical pixels at high DPR. The panel
   // scale accounts for touch stretching without changing the AA footprint.
@@ -166,6 +205,17 @@ void main() {
   // otherwise black refracted text can become a hole showing the old text.
   color = mix(color, uTint.rgb, uTint.a);
 
+  // The band is a soft stroke along the outline shifted down and inset, so
+  // it never touches the top rim; a vertical fade removes it near the bottom.
+  float shiftedDistance = glassShape(
+      p - vec2(0.0, INNER_SHADOW_OFFSET * logicalPixel), halfSize, corners).x;
+  float bandOffset = (shiftedDistance + INNER_SHADOW_INSET * logicalPixel)
+                   / (INNER_SHADOW_WIDTH * logicalPixel);
+  float band = exp(-bandOffset * bandOffset);
+  float topWeight = 1.0 - smoothstep(-0.3, 0.7, p.y / halfSize.y);
+  float glassAmount = clamp(uRim / RIM_AT_FULL_GLASS, 0.0, 1.0);
+  color *= 1.0 - INNER_SHADOW_OPACITY * glassAmount * band * topWeight;
+
   float whiteWidth = 0.85 * logicalPixel;
   if (depth >= whiteWidth + 0.5 * aa) {
     fragColor = vec4(color * coverage, coverage + sideAlpha);
@@ -174,10 +224,9 @@ void main() {
   // Unroll each straight edge before evaluating the corner lighting. A wide
   // panel keeps a full top/bottom highlight; a tall one keeps full side strokes.
   // For a circle there is no straight span, so its angular profile is unchanged.
-  vec2 sideRadii = p.x < 0.0 ? corners.xz : corners.yw;
-  float radius = min(p.y < 0.0 ? sideRadii.x : sideRadii.y,
-                     min(halfSize.x, halfSize.y));
-  vec2 cornerPosition = max(abs(p) - (halfSize - radius), vec2(0.0));
+  float radius = cornerRadius(p, halfSize, corners);
+  vec2 cornerPosition = max(abs(p) - (halfSize - cornerExtent(radius, halfSize)),
+                            vec2(0.0));
   // Keep the broad angular spread of the top/bottom reflections, but confine
   // their radial profile to a crisp inner hairline rather than a milky band.
   float lightSpread = 1.08 * 1.4;
