@@ -14,6 +14,8 @@ import 'package:flutter/rendering.dart';
 /// Uses Impeller's shader backdrop filter on Android/iOS. Optional Gaussian
 /// blur is applied before refraction; child content remains sharp. Other
 /// renderers retain blur/tint. Roles can disable touch without changing optics.
+/// Resolved size and corner radii select outline-normal optics for circles and
+/// fully rounded capsules; other rounded boxes also bend rays along their edges.
 /// Give the glass finite dimensions through its child or parent constraints.
 class WidgetLiquidGlass extends StatefulWidget {
   const WidgetLiquidGlass({
@@ -45,6 +47,8 @@ class WidgetLiquidGlass extends StatefulWidget {
 
   /// Width of the curved refractive surface, in logical pixels. Refraction
   /// eases to zero at its inner edge, joining the unchanged body smoothly.
+  /// Near rounded corners, rays turn gradually into the adjoining edges;
+  /// the optical shoulder follows the corner radius without changing the rim.
   /// Null automatically uses 42.5% of the shortest side.
   final double? edgeWidth;
 

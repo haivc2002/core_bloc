@@ -26,7 +26,6 @@ export 'package:get_it/get_it.dart';
 export 'package:injectable/injectable.dart';
 
 export 'common/pagination.dart';
-export 'common/core_scroll_controller.dart';
 export 'common/core_utils.dart';
 export 'common/context_extension.dart';
 

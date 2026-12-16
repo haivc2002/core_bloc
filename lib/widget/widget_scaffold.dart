@@ -1,5 +1,4 @@
 import 'package:core_bloc/base/base_view_scope.dart';
-import 'package:core_bloc/common/scaffold_list_insets.dart';
 import 'package:core_bloc/ui_control/core_ui_mode.dart';
 import 'package:core_bloc/widget/widget_list_view.dart';
 import 'package:flutter/gestures.dart';
@@ -188,4 +187,31 @@ class WidgetScaffold extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Passes bottom-bar overlap through tab bodies and nested Scaffolds.
+///
+/// WidgetScaffold opts direct WidgetListView bodies into this inset. Wrapping a list
+/// leaves its padding under the caller's control, just like app bar padding.
+class ScaffoldListInsets extends InheritedWidget {
+  const ScaffoldListInsets({
+    super.key,
+    required this.avoidBottomBar,
+    required super.child,
+  });
+
+  final bool avoidBottomBar;
+
+  static bool avoidBottomBarOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ScaffoldListInsets>()
+          ?.avoidBottomBar ??
+          false;
+
+  static double bottomPaddingOf(BuildContext context) =>
+      avoidBottomBarOf(context) ? MediaQuery.paddingOf(context).bottom : 0;
+
+  @override
+  bool updateShouldNotify(ScaffoldListInsets oldWidget) =>
+      avoidBottomBar != oldWidget.avoidBottomBar;
 }

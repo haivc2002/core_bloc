@@ -204,10 +204,10 @@ class OverlayDialog extends StatelessWidget {
             return WidgetLiquidGlass(
               borderRadius: _borderRadius,
               tint: (theme.dialogTheme.backgroundColor ?? color)
-                  .withValues(alpha: 0.5 * progress),
+                  .withValues(alpha: 0.4 * progress),
               blur: 4 * progress,
               refraction: 9 * progress,
-              edgeWidth: 18,
+              edgeWidth: 28,
               lightRimIntensity: (isDark ? 0.01 : 0.04) * progress,
               darkRimIntensity: 0.04 * progress,
               enableTouchFeedback: false,

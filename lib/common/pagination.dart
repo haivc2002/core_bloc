@@ -1,15 +1,14 @@
 import 'dart:async';
 
-import 'package:core_bloc/common/core_scroll_controller.dart';
-import 'package:core_bloc/common/core_utils.dart';
 import 'package:core_bloc/common/network_catching.dart';
+import 'package:core_bloc/core_bloc.dart';
 import 'package:meta/meta.dart';
 
 mixin Pagination<E> on NetworkCatching {
   void add(E event);
   bool get isClosed;
 
-  CoreScrollController? _scrollController;
+  WidgetListViewScrollController? _scrollController;
   static final _eventScopeKey = Object();
   static final _loadMoreDispatchKey = Object();
   final _pageEventTypes = <Type>{};
@@ -40,9 +39,9 @@ mixin Pagination<E> on NetworkCatching {
   set setEnableScrollController(bool value) => withScrollController = value;
 
   /// Tự động khởi tạo lười (lazy) CoreScrollController và gắn listener lắng nghe cuộn
-  CoreScrollController get scrollController {
+  WidgetListViewScrollController get scrollController {
     if (_scrollController == null) {
-      _scrollController = CoreScrollController();
+      _scrollController = WidgetListViewScrollController();
       _scrollController!.isMoreEnable = _isMoreEnable;
       _scrollController!.isLoadMore = _isLoadMore;
       _scrollController!.addListener(_scrollListener);

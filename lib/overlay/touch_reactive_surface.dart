@@ -543,7 +543,7 @@ class _TouchReactiveSurfaceState extends State<_AnimatedTouchReactiveSurface>
               paintContext: paintContext,
               borderRadius: shape.radius,
               circle: shape.circle,
-              strength: surface.glowOpacity ?? (dark ? 0.075 : 0.93),
+              strength: surface.glowOpacity ?? (dark ? 0.12 : 0.63),
               rimStrength: surface.rimOpacity ?? (dark ? 0.14 : 1.0),
               rimWidth: surface.rimWidth,
               pixelRatio: pixelRatio,

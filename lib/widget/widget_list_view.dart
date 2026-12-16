@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:core_bloc/common/core_scroll_controller.dart';
 import 'package:core_bloc/widget/widget_appbar.dart';
 import 'package:core_bloc/widget/widget_wait.dart';
 import 'package:custom_refresh_indicator/custom_refresh_indicator.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -241,7 +241,7 @@ class WidgetListView extends StatelessWidget {
     }
 
     final scrollController = controller;
-    final listView = scrollController is CoreScrollController
+    final listView = scrollController is WidgetListViewScrollController
         ? ValueListenableBuilder<bool>(
             valueListenable: scrollController.hasMore,
             builder: (_, hasMore, _) => buildList(hasMore),
@@ -346,4 +346,26 @@ class WidgetListView extends StatelessWidget {
         color: colorRefresh, radius: 14, progress: v),
     (true, null) => CupertinoActivityIndicator(color: colorRefresh, radius: 14),
   };
+}
+
+class WidgetListViewScrollController extends ScrollController {
+  final _hasMore = ValueNotifier(true);
+  ValueListenable<bool> get hasMore => _hasMore;
+
+  bool get isMoreEnable => _hasMore.value;
+  set isMoreEnable(bool value) => _hasMore.value = value;
+
+  bool isLoadMore = false;
+
+  WidgetListViewScrollController({
+    super.initialScrollOffset,
+    super.keepScrollOffset,
+    super.debugLabel,
+  });
+
+  @override
+  void dispose() {
+    _hasMore.dispose();
+    super.dispose();
+  }
 }

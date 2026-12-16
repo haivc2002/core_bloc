@@ -116,10 +116,29 @@ void main() {
   vec2 offset = vec2(0.0);
   float zone = 1.0 - clamp(depth / edgeWidth, 0.0, 1.0);
   if (zone > 0.0 && uRefraction > 0.0) {
+    // The outline's SDF normal is constant along a straight edge. Using it
+    // optically only flips that strip; softening its corner join cannot bend
+    // the rest of the strip. A superellipse lens field turns rays along the
+    // whole edge, from an axial midpoint toward the neighbouring corners.
+    // Its exponent follows the authored radius: sharp corners stay box-like
+    // and larger radii spread the turn. Fully round-ended shapes retain the
+    // original outline-normal optics instead. All four normalized radii must
+    // reach half the short side: a single round end is not a capsule.
+    bool roundEnds = all(greaterThanEqual(uCorners, vec4(0.5 - 0.000001)));
+    vec2 opticalNormal = normal;
+    if (radius > 0.0 && !roundEnds) {
+      float halfUnit = unit * 0.5;
+      float power = clamp(halfUnit / radius, 1.0, 32.0);
+      vec2 lensPosition = clamp(abs(p) / halfSize, vec2(0.0), vec2(1.0));
+      vec2 direction = pow(lensPosition, vec2(power)) * (halfUnit / halfSize);
+      if (dot(direction, direction) > 0.000000000001) {
+        opticalNormal = normalize(direction) * sign(p);
+      }
+    }
     // Same fixed 70-logical-pixel optical depth as the referenced shader.
     // Existing refraction values map to IOR: 0 -> 1.0, 10 -> 1.1, etc.
     float strength = uRefraction / max(uPixel, 0.000001);
-    offset = opticalRefraction(normal, depth, edgeWidth,
+    offset = opticalRefraction(opticalNormal, depth, edgeWidth,
                                1.0 + strength * 0.01, 70.0 * logicalPixel);
   }
   // No uniform magnification: the undistorted body stays exactly 1:1.

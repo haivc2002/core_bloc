@@ -338,6 +338,9 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
         enableTouchFeedback: roleUi.enableTouchFeedback,
         pressedScale: 1.16,
         blur: 0,
+        lightRimIntensity: Theme.of(context).brightness == Brightness.light
+            ? 0.01
+            : 0.04,
         edgeWidth: 15,
         tint: Theme.of(context).brightness == Brightness.light
             ? Theme.of(context).colorScheme.surface.op6
