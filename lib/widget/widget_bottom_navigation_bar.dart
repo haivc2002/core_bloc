@@ -434,6 +434,11 @@ class _NavigationIconClipper extends CustomClipper<Path> {
   @override
   Path getClip(Size size) {
     final itemBox = itemContext.findRenderObject()! as RenderBox;
+    // Most items are outside the moving lens. Skip matrix inversion and
+    // path subtraction for both their glyph and label.
+    if (!selection.outerRect.overlaps(Offset.zero & itemBox.size)) {
+      return inside ? Path() : (Path()..addRect(Offset.zero & size));
+    }
     final iconBox = iconContext.findRenderObject()! as RenderBox;
     final itemToIcon = Matrix4.inverted(iconBox.getTransformTo(itemBox));
     final aperture = (Path()..addRRect(selection)).transform(
@@ -652,7 +657,9 @@ class _LiquidNavigationMotion extends ChangeNotifier {
 
   void _wake() {
     if (_atRest || _ticker.isActive) return;
-    _lastTick = Duration.zero;
+    // Ticker starts at elapsed zero. Give the first painted frame one
+    // physics substep so a quick tap already shows movement.
+    _lastTick = const Duration(microseconds: -8333);
     _ticker.start();
   }
 
@@ -673,7 +680,9 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   void _tick(Duration elapsed) {
     var remaining =
         ((elapsed - _lastTick).inMicroseconds / Duration.microsecondsPerSecond)
-            .clamp(0.0, 1.0);
+            // A heavy destination frame must not skip the tap's travel.
+            // Dragging still tracks the finger in real time.
+            .clamp(0.0, _finishTap && !_nearDestination ? 1 / 30 : 1.0);
     _lastTick = elapsed;
     if (remaining == 0) return;
 
@@ -950,12 +959,10 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
         (event.buttons & kPrimaryButton) == 0;
     if (blocked) return;
 
-    setState(() {
-      _pointer = event.pointer;
-      _downPoint = event.position;
-      _downTime = event.timeStamp;
-      _dragging = false;
-    });
+    _pointer = event.pointer;
+    _downPoint = event.position;
+    _downTime = event.timeStamp;
+    _dragging = false;
     _motion.press();
     // A tap has one destination. Only a drag follows fractional positions.
     _motion.follow(_positionAt(event.position).roundToDouble());
@@ -978,7 +985,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
         !_dragging &&
         _motionEnabled &&
         event.timeStamp - _downTime! <= _tapDuration;
-    setState(_clearPointer);
+    _clearPointer();
     _motion.follow(index.toDouble());
     _motion.release(finishTravel: quickTap);
     widget.onTap?.call(index);
@@ -995,7 +1002,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
 
   void _onCancel(PointerCancelEvent event) {
     if (_pointer != event.pointer) return;
-    setState(_clearPointer);
+    _clearPointer();
     _motion.release();
     _motion.follow(widget.currentIndex.toDouble());
   }

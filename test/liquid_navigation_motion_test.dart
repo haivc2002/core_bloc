@@ -8,6 +8,25 @@ void main() {
   setUp(() => CoreUiMode.initialized(CoreUi.liquidGlass));
   tearDown(() => CoreUiMode.initialized(CoreUi.platform));
 
+  testWidgets('instant tap moves on frame one and survives a slow page build', (
+    tester,
+  ) async {
+    await _mount(tester);
+    final motion = _motion(tester);
+    await tester.tapAt(_point(tester, 3));
+    await tester.pump();
+    final first = _Frame.read(motion);
+    expect(first.position, greaterThan(0));
+    expect(tester.widget<WidgetBottomNavigationBar>(
+      find.byType(WidgetBottomNavigationBar),
+    ).currentIndex, 3);
+    await tester.pump(const Duration(milliseconds: 120));
+    final next = _Frame.read(motion);
+    expect(next.position, greaterThan(first.position));
+    expect(next.position, lessThan(1));
+    await _expectIdle(tester, motion, 3);
+  });
+
   testWidgets('a quick far tap completes travel before relaxing', (
     tester,
   ) async {

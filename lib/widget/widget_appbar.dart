@@ -138,98 +138,115 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
     final animation = route?.animation;
     final cubit = resolvePullProgressCubit(context, pullProgress);
 
+    final liquid = _type == WidgetAppbarType.liquidGlass;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final resolvedBackground = backgroundColor ??
+        AppBarTheme.of(context).backgroundColor ??
+        (theme.useMaterial3 || colors.brightness == Brightness.dark
+            ? colors.surface
+            : colors.primary);
+
+    Widget buildToolbar(double currentToolbarHeight) {
+      Widget appBar;
+      if (animation == null) {
+        appBar = _buildAppBar(
+          resolvedBackground,
+          currentToolbarHeight,
+          resolvedLeadingWidth,
+          leadingWidget,
+          titleWidget,
+          actionWidgets,
+        );
+      } else {
+        appBar = AnimatedBuilder(
+          animation: animation,
+          builder: (context, child) {
+            double dx = 0;
+            if (animation.status == AnimationStatus.forward &&
+                animation.value < 1.0) {
+              final bool isGesture =
+                  route?.navigator?.userGestureInProgress ?? false;
+              double progress;
+              if (isGesture) {
+                progress = animation.value;
+              } else if (isAndroid) {
+                progress = Curves.easeInOutCubicEmphasized.transform(
+                  animation.value,
+                );
+              } else {
+                progress = Curves.fastEaseInToSlowEaseOut.transform(
+                  animation.value,
+                );
+              }
+              final factor = isAndroid ? 0.25 : 1.0;
+              dx = -screenWidth * factor * (1.0 - progress);
+            }
+            return _buildAppBar(
+              resolvedBackground,
+              currentToolbarHeight,
+              resolvedLeadingWidth,
+              leadingWidget != null
+                  ? _FixedPosition(
+                      animation: animation,
+                      secondaryAnimation: route!.secondaryAnimation!,
+                      horizontalPaintOffset: dx,
+                      child: leadingWidget,
+                    )
+                  : null,
+              titleWidget,
+              actionWidgets
+                  ?.map((a) =>
+                        Transform.translate(offset: Offset(dx, 0), child: a),
+                  ).toList(),
+            );
+          },
+        );
+      }
+
+      return appBar;
+    }
+
+    // Keep the toolbar's layout and route animations independent of pull
+    // distance. Only the glass grows, with the controls centered over it.
+    final toolbar = liquid ? buildToolbar(toolbarHeight) : null;
+    final glass = liquid ? _LiquidAppBarBackground(color: resolvedBackground) : null;
+    final topInset = MediaQuery.paddingOf(context).top;
     return BlocBuilder<PullProgressCubit, double>(
       bloc: cubit,
-      builder: (context, currentPullProgress) {
-        final extraHeight = currentPullProgress * 0.4;
-        final currentToolbarHeight = toolbarHeight + extraHeight;
-
-        Widget appBar;
-        if (animation == null) {
-          appBar = _buildAppBar(
-            context,
-            currentToolbarHeight,
-            resolvedLeadingWidth,
-            leadingWidget,
-            titleWidget,
-            actionWidgets,
-          );
-        } else {
-          appBar = AnimatedBuilder(
-            animation: animation,
-            builder: (context, child) {
-              double dx = 0;
-              if (animation.status == AnimationStatus.forward &&
-                  animation.value < 1.0) {
-                final bool isGesture =
-                    route?.navigator?.userGestureInProgress ?? false;
-                double progress;
-                if (isGesture) {
-                  progress = animation.value;
-                } else if (isAndroid) {
-                  progress = Curves.easeInOutCubicEmphasized.transform(
-                    animation.value,
-                  );
-                } else {
-                  progress = Curves.fastEaseInToSlowEaseOut.transform(
-                    animation.value,
-                  );
-                }
-                final factor = isAndroid ? 0.25 : 1.0;
-                dx = -screenWidth * factor * (1.0 - progress);
-              }
-              return _buildAppBar(
-                context,
-                currentToolbarHeight,
-                resolvedLeadingWidth,
-                leadingWidget != null
-                    ? _FixedPosition(
-                        animation: animation,
-                        secondaryAnimation: route!.secondaryAnimation!,
-                        horizontalPaintOffset: dx,
-                        child: leadingWidget,
-                      )
-                    : null,
-                titleWidget,
-                actionWidgets
-                    ?.map((a) =>
-                          Transform.translate(offset: Offset(dx, 0), child: a),
-                    ).toList(),
-              );
-            },
-          );
-        }
-
+      builder: (context, progress) {
+        final extra = progress * 0.4;
         return OverflowBox(
           alignment: Alignment.topCenter,
-          minHeight: 0.0,
+          minHeight: 0,
           maxHeight: double.infinity,
-          child: appBar,
+          child: toolbar == null
+              ? buildToolbar(toolbarHeight + extra)
+              : Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      height: topInset + toolbarHeight + extra,
+                      child: glass,
+                    ),
+                    Positioned(top: extra / 2, left: 0, right: 0, child: toolbar),
+                  ],
+                ),
         );
       },
     );
   }
 
   AppBar _buildAppBar(
-    BuildContext context,
+    Color resolvedBackground,
     double currentToolbarHeight,
     double? resolvedLeadingWidth,
     Widget? leadingWidget,
     Widget? titleWidget,
     List<Widget>? actionWidgets,
   ) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final appBarTheme = AppBarTheme.of(context);
-    // An explicit background prevents Material 3's scrolled-under fallback.
-    final defaultBackground =
-        theme.useMaterial3 || colors.brightness == Brightness.dark
-        ? colors.surface
-        : colors.primary;
-    final resolvedBackground =
-        backgroundColor ?? appBarTheme.backgroundColor ?? defaultBackground;
-    final backdrop = _buildBackground(context, color: resolvedBackground);
-
+    final liquid = _type == WidgetAppbarType.liquidGlass;
     return AppBar(
       leading: leadingWidget,
       title: titleWidget,
@@ -242,17 +259,9 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
       leadingWidth: resolvedLeadingWidth,
       scrolledUnderElevation: 0,
       surfaceTintColor: Colors.transparent,
-      forceMaterialTransparency: backdrop != null || resolvedBackground.a == 0,
-      clipBehavior: _type == WidgetAppbarType.liquidGlass ? Clip.none : null,
+      forceMaterialTransparency: liquid || resolvedBackground.a == 0,
+      clipBehavior: liquid ? Clip.none : null,
       backgroundColor: resolvedBackground,
-      flexibleSpace: backdrop == null
-          ? null
-          : SizedBox(
-              // WidgetAppbar's OverflowBox deliberately allows extra height.
-              // Bound the background without clipping the leading's motion.
-              height: currentToolbarHeight + MediaQuery.paddingOf(context).top,
-              child: backdrop,
-            ),
       toolbarHeight: currentToolbarHeight,
       actions: actionWidgets,
     );
@@ -276,12 +285,6 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
       automaticallyImplyLeading: automaticallyImplyLeading,
     ),
   };
-
-  Widget? _buildBackground(BuildContext context, {required Color color}) =>
-      switch (_type) {
-        WidgetAppbarType.classic => null,
-        WidgetAppbarType.liquidGlass => _LiquidAppBarBackground(color: color),
-      };
 
   Widget _leadingFlight(
     BuildContext context,

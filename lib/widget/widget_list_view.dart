@@ -317,16 +317,13 @@ class WidgetListView extends StatelessWidget {
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification.metrics.axis == Axis.vertical) {
-          double overscroll = 0.0;
-          if (notification.metrics.pixels < 0) {
-            overscroll = -notification.metrics.pixels;
-          }
-          if (enablePullWidgetAppBar && cubit.state != overscroll) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              cubit.update(overscroll);
-            });
-          }
+        final metrics = notification.metrics;
+        if (notification.depth == 0 &&
+            metrics.axis == Axis.vertical &&
+            !cubit.isClosed) {
+          // Scroll ticks run before build. Cubit delivers asynchronously, so
+          // the toolbar can follow the same frame as the bouncing viewport.
+          cubit.update(max(0.0, metrics.minScrollExtent - metrics.pixels));
         }
         return false;
       },

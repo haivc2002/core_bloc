@@ -10,13 +10,17 @@ import 'package:flutter/foundation.dart';
 
 class NetworkService with NetworkExceptionHandler implements NetworkServiceInterface {
   final Dio _dio;
-  final String baseUrl;
+  String get baseUrl => _dio.options.baseUrl;
+
+  void updateBaseUrl(String value) {
+    _dio.options.baseUrl = value;
+  }
   final Duration setupDurationTimeOut;
   final bool showTokenValue;
   final NetworkAuthConfig? networkAuthConfig;
 
   NetworkService({
-    required this.baseUrl,
+    required String baseUrl,
     this.setupDurationTimeOut = const Duration(seconds: 60),
     this.showTokenValue = true,
     this.networkAuthConfig,
