@@ -137,6 +137,42 @@ class NetworkService with NetworkExceptionHandler implements NetworkServiceInter
     );
   }
 
+  /// Replayable, non-JSON requests share the same auth queue as API calls.
+  Future<Response<T>> authenticatedMedia<T>(
+    String endpoint, {
+    required ResponseType responseType,
+    String? sdp,
+  }) async {
+    final uri = Uri.parse(endpoint);
+    if (uri.hasScheme || uri.hasAuthority || !endpoint.startsWith('/')) {
+      throw ArgumentError('Expected a gateway-relative media path');
+    }
+    const timeout = Duration(seconds: 20);
+    final response = await _dio.request<dynamic>(
+      endpoint,
+      data: sdp,
+      options: Options(
+        method: sdp == null ? 'GET' : 'POST',
+        contentType: sdp == null ? null : 'application/sdp',
+        responseType: responseType,
+        followRedirects: false,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
+        extra: {'withToken': true, 'privateMedia': true},
+      ),
+    );
+    return Response<T>(
+      data: response.data as T?,
+      requestOptions: response.requestOptions,
+      statusCode: response.statusCode,
+      statusMessage: response.statusMessage,
+      isRedirect: response.isRedirect,
+      redirects: response.redirects,
+      extra: response.extra,
+      headers: response.headers,
+    );
+  }
+
   Future<Result<T>> _request<T>({
     String endpoint = "",
     required String method,

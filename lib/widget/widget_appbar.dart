@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:core_bloc/common/color_opacity.dart';
 import 'package:core_bloc/common/liquid_backdrop_sampler.dart';
 import 'package:core_bloc/widget/widget_liquid_glass.dart';
-import 'package:flutter/foundation.dart' show listEquals;
 
 import 'dart:ui' as ui;
 
@@ -85,7 +84,7 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
         (_type == WidgetAppbarType.liquidGlass ? 80.0 : null) ??
         AppBarTheme.of(context).leadingWidth;
 
-    Widget? leadingWidget = _buildLeading(
+    final leadingWidget = _buildLeading(
       context,
       leading: leading,
       automaticallyImplyLeading: automaticallyImplyLeading,
@@ -95,19 +94,6 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
     List<Widget>? actionWidgets = actions;
 
     if (route != null) {
-      if (leadingWidget != null) {
-        if (leadingTransitionTag != null) {
-          leadingWidget = Hero(
-            tag: leadingTransitionTag!,
-            transitionOnUserGestures: true,
-            createRectTween: (begin, end) => RectTween(begin: begin, end: end),
-            flightShuttleBuilder: _leadingFlight,
-            placeholderBuilder: (_, size, _) => SizedBox.fromSize(size: size),
-            child: leadingWidget,
-          );
-        }
-      }
-
       if (titleWidget != null) {
         final double clipLeadingWidth = resolvedLeadingWidth ?? kToolbarHeight;
         titleWidget = _ClipTitle(
@@ -186,14 +172,9 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
               resolvedBackground,
               currentToolbarHeight,
               resolvedLeadingWidth,
-              leadingWidget != null
-                  ? _FixedPosition(
-                      animation: animation,
-                      secondaryAnimation: route!.secondaryAnimation!,
-                      horizontalPaintOffset: dx,
-                      child: leadingWidget,
-                    )
-                  : null,
+              leadingWidget == null
+                  ? null
+                  : _positionLeading(route!, leadingWidget, dx),
               titleWidget,
               actionWidgets
                   ?.map((a) =>
@@ -286,6 +267,33 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
     ),
   };
 
+  Widget _positionLeading(PageRoute<dynamic> route, Widget child, double dx) {
+    final positioned = _FixedPosition(
+      animation: route.animation!,
+      secondaryAnimation: route.secondaryAnimation!,
+      horizontalPaintOffset: dx,
+      child: child,
+    );
+    if (leadingTransitionTag == null) return positioned;
+    // Hero measures the toolbar slot in route coordinates. Only the visible
+    // child compensates for the page slide, never the Hero or its shuttle.
+    return Hero(
+      tag: leadingTransitionTag!,
+      transitionOnUserGestures: true,
+      createRectTween: (begin, end) => RectTween(begin: begin, end: end),
+      flightShuttleBuilder: _leadingFlight,
+      placeholderBuilder: (_, size, _) => SizedBox.fromSize(size: size),
+      child: positioned,
+    );
+  }
+
+  Widget _flightContent(BuildContext context) {
+    var child = (context.widget as Hero).child;
+    if (child is _FixedPosition) child = child.child!;
+    // A matched leading keeps its full size throughout the Hero flight.
+    return child is _LiquidBackExit ? child.child : child;
+  }
+
   Widget _leadingFlight(
     BuildContext context,
     Animation<double> animation,
@@ -335,7 +343,7 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
                 automaticallyImplyLeading: automaticallyImplyLeading,
               ));
     if (resolved == null || resolved is WidgetLiquidGlass) return resolved;
-    return Center(
+    final button = Center(
       child: WidgetLiquidGlass(
         borderRadius: BorderRadius.circular(100),
         enableTouchFeedback: roleUi.enableTouchFeedback,
@@ -361,25 +369,39 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
         child: _leadingContent(context, resolved),
       ),
     );
+    return resolved is BackButton ? _LiquidBackExit(child: button) : button;
   }
 
   Widget _leadingContent(BuildContext context, Widget child) {
     final theme = Theme.of(context);
+    final iconColor =
+        theme.appBarTheme.iconTheme?.color ??
+        theme.appBarTheme.foregroundColor ??
+        theme.colorScheme.onSurface;
     return Theme(
       data: theme.copyWith(
         splashFactory: NoSplash.splashFactory,
         splashColor: Colors.transparent,
         highlightColor: Colors.transparent,
       ),
-      child: IconButtonTheme(
-        data: IconButtonThemeData(
-          style: (IconButtonTheme.of(context).style ?? const ButtonStyle())
-              .copyWith(
-                overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-                splashFactory: NoSplash.splashFactory,
-              ),
+      child: IconTheme.merge(
+        data: IconThemeData(color: iconColor),
+        child: IconButtonTheme(
+          data: IconButtonThemeData(
+            style: (IconButtonTheme.of(context).style ?? const ButtonStyle())
+                .copyWith(
+                  foregroundColor: WidgetStatePropertyAll(iconColor),
+                  iconColor: WidgetStatePropertyAll(iconColor),
+                  overlayColor: const WidgetStatePropertyAll(
+                    Colors.transparent,
+                  ),
+                  splashFactory: NoSplash.splashFactory,
+                ),
+          ),
+          child: child is BackButton
+              ? TooltipVisibility(visible: false, child: child)
+              : child,
         ),
-        child: child,
       ),
     );
   }
@@ -391,8 +413,8 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
     BuildContext fromContext,
     BuildContext toContext,
   ) {
-    final from = (fromContext.widget as Hero).child;
-    final to = (toContext.widget as Hero).child;
+    final from = _flightContent(fromContext);
+    final to = _flightContent(toContext);
     final incoming = direction == HeroFlightDirection.push
         ? animation
         : ReverseAnimation(animation);
@@ -430,8 +452,8 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
       return child is WidgetLiquidGlass ? child : null;
     }
 
-    final from = glassOf((fromContext.widget as Hero).child);
-    final to = glassOf((toContext.widget as Hero).child);
+    final from = glassOf(_flightContent(fromContext));
+    final to = glassOf(_flightContent(toContext));
     if (from == null || to == null) {
       return _classicLeadingFlight(
         context,
@@ -481,6 +503,43 @@ class WidgetAppbar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight);
+}
+
+class _LiquidBackExit extends StatelessWidget {
+  const _LiquidBackExit({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final route = ModalRoute.of(context);
+    final animation = route?.animation;
+    if (route == null || animation == null) return child;
+    final theme = Theme.of(context);
+    // Android's FadeForwards hides the outgoing page in the first quarter.
+    final transition = theme.pageTransitionsTheme.builders[theme.platform];
+    final fadesEarly =
+        transition is FadeForwardsPageTransitionsBuilder ||
+        transition is PredictiveBackPageTransitionsBuilder;
+    final exitCurve = Interval(
+      0,
+      fadesEarly ? 0.25 : 0.6,
+      curve: Curves.easeInOutQuad,
+    );
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        var scale = 1.0;
+        if (route.popGestureInProgress) {
+          scale = animation.value;
+        } else if (animation.status == AnimationStatus.reverse) {
+          scale = 1 - exitCurve.transform(1 - animation.value);
+        }
+        return Transform.scale(scale: scale, child: child);
+      },
+    );
+  }
 }
 
 class _FixedPosition extends SingleChildRenderObjectWidget {
@@ -588,9 +647,25 @@ class _RenderFixedPosition extends RenderProxyBox {
     return sigma.clamp(0.0, 15.0);
   }
 
+  double _paintDx = 0;
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    // The glass shader uses localToGlobal to position the rim.
+    transform.translateByDouble(_paintDx, 0, 0, 1);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return result.addWithPaintOffset(
+      offset: Offset(_paintDx, 0),
+      position: position,
+      hitTest: (result, local) => super.hitTestChildren(result, position: local),
+    );
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
-    // Keep the route compensation in paint so Hero measures the toolbar slot.
     final screenX = localToGlobal(Offset.zero).dx + _horizontalPaintOffset;
 
     final bool isSteadyState =
@@ -609,16 +684,17 @@ class _RenderFixedPosition extends RenderProxyBox {
     if (!isSteadyState && _anchorScreenX != null) {
       dx += _anchorScreenX! - screenX;
     }
+    _paintDx = dx.abs() > 0.1 ? dx : 0;
     final double opacity = _enableFadeAndBlur ? _getOpacity() : 1.0;
     final int alpha = (opacity * 255).round();
     final double sigma = _enableFadeAndBlur ? _getBlurSigma() : 0.0;
     if (alpha == 0) return;
     void paintTransform(PaintingContext ctx, Offset off) {
-      if (dx.abs() > 0.1) {
+      if (_paintDx != 0) {
         ctx.pushTransform(
           needsCompositing,
           off,
-          Matrix4.translationValues(dx, 0, 0),
+          Matrix4.translationValues(_paintDx, 0, 0),
           super.paint,
         );
       } else {
@@ -873,13 +949,13 @@ class CoreAppBarListIntermediateTranslate extends StatelessWidget {
 /// Extends 24 logical pixels below the toolbar only when the Scaffold body
 /// extends behind the app bar, without changing its layout.
 /// Varies the Gaussian radius toward the top. Only the background is clipped;
-/// overflowing interactive leading widgets stay visible. A native-resolution
-/// finish joins the last 3 clear pixels to the scene without a resampling seam.
+/// overflowing interactive leading widgets stay visible. Both Gaussian passes
+/// operate in device pixels so the clear edge preserves the original detail.
 /// Renderers without shader filters retain the color gradient.
 class _LiquidAppBarBackground extends StatefulWidget {
   const _LiquidAppBarBackground({required this.color})
-      : sigma = 6,
-        blurStrength = 0.6;
+    : sigma = 6,
+      blurStrength = 0.6;
 
   final Color color;
   final double sigma;
@@ -897,9 +973,8 @@ class _LiquidAppBarBackgroundState extends State<_LiquidAppBarBackground> {
   static Future<ui.FragmentProgram>? _programFuture;
   static ui.FragmentProgram? _program;
 
-  ui.FragmentShader? _shader;
+  ui.FragmentShader? _vertical;
   ui.FragmentShader? _horizontal;
-  ui.FragmentShader? _resolve;
 
   @override
   void initState() {
@@ -911,9 +986,8 @@ class _LiquidAppBarBackgroundState extends State<_LiquidAppBarBackground> {
   }
 
   void _createShaders(ui.FragmentProgram program) {
-    _shader = LiquidBackdropSampler.createShader(program);
+    _vertical = LiquidBackdropSampler.createShader(program);
     _horizontal = LiquidBackdropSampler.createShader(program);
-    _resolve = LiquidBackdropSampler.createShader(program);
   }
 
   void _onProgramLoaded(ui.FragmentProgram program) {
@@ -937,16 +1011,15 @@ class _LiquidAppBarBackgroundState extends State<_LiquidAppBarBackground> {
         .onError<Exception>((_, _) => ui.FragmentProgram.fromAsset(_assetName))
         .then((program) => _program = program)
         .onError<Exception>((error, stack) {
-      _programFuture = null;
-      Error.throwWithStackTrace(error, stack);
-    });
+          _programFuture = null;
+          Error.throwWithStackTrace(error, stack);
+        });
   }
 
   @override
   void dispose() {
-    _shader?.dispose();
+    _vertical?.dispose();
     _horizontal?.dispose();
-    _resolve?.dispose();
     super.dispose();
   }
 
@@ -961,149 +1034,107 @@ class _LiquidAppBarBackgroundState extends State<_LiquidAppBarBackground> {
         minHeight: constraints.maxHeight + extraHeight,
         maxHeight: constraints.maxHeight + extraHeight,
         child: IgnorePointer(
-          child: _shader == null
+          child: _vertical == null
               ? DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  widget.color.withValues(alpha: widget.color.a * 0.4),
-                  widget.color.withValues(alpha: 0),
-                ],
-              ),
-            ),
-            child: const SizedBox.expand(),
-          ) : _AppbarFilter(
-            shader: _shader!,
-            horizontal: _horizontal!,
-            resolve: _resolve!,
-            color: widget.color,
-            sigma: widget.sigma,
-            blurStrength: widget.blurStrength,
-            pixelRatio: View.of(context).devicePixelRatio,
-            viewportSize: View.of(context).physicalSize,
-            child: const SizedBox.expand(),
-          ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        widget.color.withValues(alpha: widget.color.a * 0.4),
+                        widget.color.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                  child: const SizedBox.expand(),
+                )
+              : _AppbarFilter(
+                  settings: (
+                    vertical: _vertical!,
+                    horizontal: _horizontal!,
+                    color: widget.color,
+                    sigma: widget.sigma,
+                    blurStrength: widget.blurStrength,
+                    pixelRatio: View.of(context).devicePixelRatio,
+                    viewport: View.of(context).physicalSize,
+                    route: ModalRoute.of(context),
+                  ),
+                  child: const SizedBox.expand(),
+                ),
         ),
       ),
     );
   }
 }
 
-class _AppbarFilter extends SingleChildRenderObjectWidget {
-  const _AppbarFilter({
-    required this.shader,
-    required this.horizontal,
-    required this.resolve,
-    required this.color,
-    required this.sigma,
-    required this.blurStrength,
-    required this.pixelRatio,
-    required this.viewportSize,
-    required super.child,
-  });
+typedef _BlurSettings = ({
+  ui.FragmentShader vertical,
+  ui.FragmentShader horizontal,
+  Color color,
+  double sigma,
+  double blurStrength,
+  double pixelRatio,
+  Size viewport,
+  ModalRoute<dynamic>? route,
+});
 
-  final ui.FragmentShader shader;
-  final ui.FragmentShader horizontal;
-  final ui.FragmentShader resolve;
-  final Color color;
-  final double sigma;
-  final double blurStrength;
-  final double pixelRatio;
-  final Size viewportSize;
+class _AppbarFilter extends SingleChildRenderObjectWidget {
+  const _AppbarFilter({required this.settings, required super.child});
+
+  final _BlurSettings settings;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderAppbarFilter(
-    shader,
-    horizontal,
-    resolve,
-    color,
-    sigma,
-    blurStrength,
-    pixelRatio,
-    viewportSize,
-  );
+  _RenderAppbarFilter createRenderObject(BuildContext context) =>
+      _RenderAppbarFilter(settings);
 
   @override
   void updateRenderObject(
-      BuildContext context,
-      _RenderAppbarFilter renderObject
-      ) {
-    renderObject.update(
-      shader,
-      horizontal,
-      resolve,
-      color,
-      sigma,
-      blurStrength,
-      pixelRatio,
-      viewportSize,
-    );
+    BuildContext context,
+    _RenderAppbarFilter renderObject,
+  ) {
+    renderObject.settings = settings;
   }
 }
 
 class _RenderAppbarFilter extends RenderProxyBox {
-  _RenderAppbarFilter(
-      this._shader,
-      this._horizontal,
-      this._resolve,
-      this._color,
-      this._sigma,
-      this._blurStrength,
-      this._pixelRatio,
-      this._viewportSize,
-      );
+  _RenderAppbarFilter(this._settings);
 
-  ui.FragmentShader _shader;
-  ui.FragmentShader _horizontal;
-  ui.FragmentShader _resolve;
-  Color _color;
-  double _sigma;
-  double _blurStrength;
-  double _pixelRatio;
-  Size _viewportSize;
+  _BlurSettings _settings;
   final _clipLayer = LayerHandle<ClipRectLayer>();
-  List<double>? _lastValues;
+  Rect? _lastBounds;
   ui.ImageFilter? _filter;
 
-  void update(
-      ui.FragmentShader shader,
-      ui.FragmentShader horizontal,
-      ui.FragmentShader resolve,
-      Color color,
-      double sigma,
-      double blurStrength,
-      double pixelRatio,
-      Size viewportSize,
-      ) {
-    if (_shader == shader &&
-        _horizontal == horizontal &&
-        _resolve == resolve &&
-        _color == color &&
-        _sigma == sigma &&
-        _blurStrength == blurStrength &&
-        _pixelRatio == pixelRatio &&
-        _viewportSize == viewportSize) {
-      return;
+  // SlideTransition can move a retained route without repainting its body.
+  void _listen(bool enabled) {
+    final route = _settings.route;
+    for (final animation in [route?.animation, route?.secondaryAnimation]) {
+      if (enabled) {
+        animation?.addListener(markNeedsPaint);
+      } else {
+        animation?.removeListener(markNeedsPaint);
+      }
     }
-    if (_shader != shader ||
-        _horizontal != horizontal ||
-        _resolve != resolve ||
-        _pixelRatio != pixelRatio ||
-        _viewportSize != viewportSize ||
-        _sigma != sigma ||
-        _blurStrength != blurStrength) {
-      _filter = null;
-    }
-    _shader = shader;
-    _horizontal = horizontal;
-    _resolve = resolve;
-    _color = color;
-    _sigma = sigma;
-    _blurStrength = blurStrength;
-    _pixelRatio = pixelRatio;
-    _viewportSize = viewportSize;
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _listen(true);
+  }
+
+  @override
+  void detach() {
+    _listen(false);
+    super.detach();
+  }
+
+  set settings(_BlurSettings value) {
+    if (_settings == value) return;
+    final rebind = attached && _settings.route != value.route;
+    if (rebind) _listen(false);
+    _settings = value;
+    if (rebind) _listen(true);
+    _filter = null;
     markNeedsPaint();
   }
 
@@ -1113,6 +1144,34 @@ class _RenderAppbarFilter extends RenderProxyBox {
   @override
   BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
 
+  ui.ImageFilter _buildFilter(Rect bounds) {
+    final s = _settings;
+    final ratio = s.pixelRatio;
+    for (final shader in [s.vertical, s.horizontal]) {
+      // The engine supplies the input texture dimensions at indices 0 and 1.
+      shader
+        ..setFloat(2, bounds.left * ratio)
+        ..setFloat(3, bounds.top * ratio)
+        ..setFloat(4, bounds.width * ratio)
+        ..setFloat(5, bounds.height * ratio)
+        ..setFloat(6, s.color.r)
+        ..setFloat(7, s.color.g)
+        ..setFloat(8, s.color.b)
+        ..setFloat(9, s.color.a)
+        ..setFloat(10, shader == s.horizontal ? 1 : 0)
+        ..setFloat(11, shader == s.vertical ? 1 : 0)
+        ..setFloat(12, s.viewport.width)
+        ..setFloat(13, s.viewport.height)
+        ..setFloat(14, s.sigma * ratio)
+        ..setFloat(15, s.blurStrength);
+    }
+    // Filter along the gradient first. Horizontal samples then share a sigma.
+    return ui.ImageFilter.compose(
+      outer: ui.ImageFilter.shader(s.horizontal),
+      inner: ui.ImageFilter.shader(s.vertical),
+    );
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     if (size.isEmpty) return;
@@ -1120,86 +1179,9 @@ class _RenderAppbarFilter extends RenderProxyBox {
       getTransformTo(null),
       Offset.zero & size,
     );
-    final scale = 1 / _pixelRatio;
-    final values = <double>[
-      bounds.left * _pixelRatio * scale,
-      bounds.top * _pixelRatio * scale,
-      bounds.width * _pixelRatio * scale,
-      bounds.height * _pixelRatio * scale,
-      _color.r,
-      _color.g,
-      _color.b,
-      _color.a,
-    ];
-    // Shader image filters snapshot their uniforms. Keep the same native
-    // filter as content scrolls; refresh only for color/geometry changes.
-    if (_filter == null || !listEquals(_lastValues, values)) {
-      for (var i = 0; i < values.length; i++) {
-        _shader.setFloat(i + 2, values[i]);
-        _horizontal.setFloat(i + 2, values[i]);
-      }
-      _horizontal.setFloat(10, 1);
-      _horizontal.setFloat(11, 0);
-      _horizontal.setFloat(12, 1);
-      _horizontal.setFloat(13, _viewportSize.width * scale);
-      _horizontal.setFloat(14, _viewportSize.height * scale);
-      _shader.setFloat(10, 0);
-      _shader.setFloat(11, 1);
-      _shader.setFloat(12, 1);
-      _shader.setFloat(13, _viewportSize.width * scale);
-      _shader.setFloat(14, _viewportSize.height * scale);
-      for (final shader in [_shader, _horizontal]) {
-        shader.setFloat(15, _sigma);
-        shader.setFloat(16, _blurStrength);
-      }
-      final downsample = ui.ImageFilter.matrix(
-        Matrix4.diagonal3Values(scale, scale, 1).storage,
-        filterQuality: ui.FilterQuality.low,
-      );
-      final vertical = ui.ImageFilter.compose(
-        outer: ui.ImageFilter.shader(_shader),
-        inner: downsample,
-      );
-      final horizontal = ui.ImageFilter.compose(
-        outer: ui.ImageFilter.shader(_horizontal),
-        inner: vertical,
-      );
-      final upsample = ui.ImageFilter.compose(
-        outer: ui.ImageFilter.matrix(
-          (Matrix4.diagonal3Values(1 / scale, 1 / scale, 1)..setTranslationRaw(
-            (1 - 1 / scale) / _pixelRatio,
-            (1 - 1 / scale) / _pixelRatio,
-            0,
-          )).storage,
-          filterQuality: ui.FilterQuality.low,
-        ),
-        inner: horizontal,
-      );
-      final resolveValues = <double>[
-        bounds.left * _pixelRatio,
-        bounds.top * _pixelRatio,
-        bounds.width * _pixelRatio,
-        bounds.height * _pixelRatio,
-        _color.r,
-        _color.g,
-        _color.b,
-        _color.a,
-        0,
-        0,
-        _pixelRatio,
-        _viewportSize.width,
-        _viewportSize.height,
-        _sigma,
-        _blurStrength,
-      ];
-      for (var i = 0; i < resolveValues.length; i++) {
-        _resolve.setFloat(i + 2, resolveValues[i]);
-      }
-      final resolve = ui.ImageFilter.shader(_resolve);
-      _filter = _sigma == 0
-          ? resolve
-          : ui.ImageFilter.compose(outer: resolve, inner: upsample);
-      _lastValues = values;
+    if (_filter == null || _lastBounds != bounds) {
+      _filter = _buildFilter(bounds);
+      _lastBounds = bounds;
     }
     layer ??= BackdropFilterLayer();
     layer!.filter = _filter;
@@ -1207,8 +1189,8 @@ class _RenderAppbarFilter extends RenderProxyBox {
     _clipLayer.layer = context.pushClipRect(
       needsCompositing,
       offset,
-      (Offset.zero & size).inflate((_sigma * 3).ceilToDouble()),
-          (ctx, off) => ctx.pushLayer(layer!, super.paint, off),
+      (Offset.zero & size).inflate((_settings.sigma * 3).ceilToDouble()),
+      (ctx, off) => ctx.pushLayer(layer!, super.paint, off),
       oldLayer: _clipLayer.layer,
     );
   }

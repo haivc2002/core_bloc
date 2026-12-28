@@ -282,23 +282,25 @@ class WidgetListView extends StatelessWidget {
               BlocBuilder<PullProgressCubit, double>(
                 bloc: cubit,
                 builder: (context, rawOverscroll) {
+                  // Offstage chỉ ẩn, không dừng animation: phải gỡ hẳn vòng xoay
+                  // khi không dùng để app không vẽ lại liên tục.
+                  if (indicatorController.value <= 0) {
+                    return const SizedBox.shrink();
+                  }
                   final indicatorOffset = rawOverscroll * 0.7;
 
                   return Positioned(
                     top: indicatorTop + indicatorOffset,
-                    child: Offstage(
-                      offstage: !(indicatorController.value > 0.0),
-                      child: Opacity(
-                        opacity: indicatorController.value.clamp(0.0, 1.0),
-                        child: Transform.scale(
-                          scale: indicatorController.value.clamp(0.8, 1.0),
-                          child: Center(
-                            child: _progress(
-                              colorRefresh,
-                              (indicatorController.isDragging || indicatorController.isArmed)
-                                  ? indicatorController.value.clamp(0.0, 0.99)
-                                  : null,
-                            ),
+                    child: Opacity(
+                      opacity: indicatorController.value.clamp(0.0, 1.0),
+                      child: Transform.scale(
+                        scale: indicatorController.value.clamp(0.8, 1.0),
+                        child: Center(
+                          child: _progress(
+                            colorRefresh,
+                            (indicatorController.isDragging || indicatorController.isArmed)
+                                ? indicatorController.value.clamp(0.0, 0.99)
+                                : null,
                           ),
                         ),
                       ),

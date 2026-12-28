@@ -26,30 +26,47 @@ class OverlayBottom extends StatelessWidget {
   }
 
   Widget _buildContent(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final foreground = isLight ? Colors.black87 : Colors.white;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+      padding: const EdgeInsets.fromLTRB(20, 8, 10, 15),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (title.isNotEmpty)
-            Text(
-              title,
-              style: TextStyle(
-                color: Theme.of(context).brightness == Brightness.light
-                    ? Colors.black87
-                    : Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+          Row(
+            children: [
+              Expanded(
+                child: title.isEmpty
+                    ? const SizedBox.shrink()
+                    : Text(
+                        title,
+                        style: TextStyle(
+                          color: foreground,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+              IconButton(
+                padding: const EdgeInsets.all(10),
+                constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 21,
+                  color: foreground.withValues(alpha: 0.72),
+                ),
+              ),
+            ],
+          ),
           Flexible(
             child: SizedBox(
               width: double.infinity,
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.only(top: 4, right: 10, bottom: 4),
                 child: body,
               ),
             ),
@@ -66,8 +83,9 @@ class OverlayBottom extends StatelessWidget {
         ? const Color(0xFF1E1E1E)
         : const Color(0xFFE8E8E8);
     final type = roleUi.bottomSheetType;
+    final resolvedColor = theme.bottomSheetTheme.backgroundColor ?? color;
     return TouchReactiveSurface(
-      // color: color,
+      color: type == OverlayBottomType.classic ? resolvedColor : null,
       borderRadius: _borderRadius,
       pullSensitivity: 0.25,
       clipChild: type == OverlayBottomType.classic,
@@ -75,9 +93,7 @@ class OverlayBottom extends StatelessWidget {
         OverlayBottomType.classic => child,
         OverlayBottomType.liquidGlass => WidgetLiquidGlass(
           borderRadius: _borderRadius,
-          tint: (theme.bottomSheetTheme.backgroundColor ?? color).withValues(
-            alpha: 0.4,
-          ),
+          tint: resolvedColor.withValues(alpha: 0.6),
           blur: 5,
           edgeWidth: 35,
           lightRimIntensity: isDark ? 0.01 : 0.07,

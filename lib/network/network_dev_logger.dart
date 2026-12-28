@@ -122,6 +122,7 @@ class NetworkDevLogger extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    if (options.extra['privateMedia'] == true) return handler.next(options);
     final extra = Map.of(options.extra);
     options.extra[_timeStampKey] = DateTime.timestamp().millisecondsSinceEpoch;
 
@@ -230,6 +231,7 @@ class NetworkDevLogger extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
+    if (err.requestOptions.extra['privateMedia'] == true) return handler.next(err);
     final triggerTime = err.requestOptions.extra[_timeStampKey];
     int diff = 0;
     if (triggerTime is int) {
@@ -318,6 +320,7 @@ class NetworkDevLogger extends Interceptor {
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
+    if (response.requestOptions.extra['privateMedia'] == true) return handler.next(response);
     if (!enabled ||
         (filter != null &&
             !filter!(

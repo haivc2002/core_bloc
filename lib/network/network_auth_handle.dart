@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:core_bloc/common/core_utils.dart';
 import 'package:core_bloc/common/k.dart';
 import 'package:core_bloc/network/network_auth_config.dart';
@@ -65,8 +67,35 @@ class NetworkAuthHandle extends QueuedInterceptor {
     return _isExpiredBy(_authConfig.refreshTokenExpiresAt);
   }
 
-  Future<bool> _isAccessTokenExpired() {
-    return _isExpiredBy(_authConfig.expirationAt);
+  Future<bool> _isAccessTokenExpired() async {
+    if (await _isExpiredBy(_authConfig.expirationAt)) return true;
+    final token = await _getAccessToken();
+    return _isJwtExpired(token);
+  }
+
+  bool _isJwtExpired(String token, {int bufferSeconds = 45}) {
+    if (token.isEmpty) return false;
+    final parts = token.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (payload is Map && payload['exp'] is num) {
+        final expMs = (payload['exp'] as num).toInt() * 1000;
+        return DateTime.now().millisecondsSinceEpoch >=
+            expMs - (bufferSeconds * 1000);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  bool _isTerminalRefreshFailure(Object error) {
+    if (error is StateError) return true;
+    if (error is DioException) {
+      final code = error.response?.statusCode;
+      return code == 400 || code == 401 || code == 403 || code == 422;
+    }
+    return false;
   }
 
   Future<bool> _isExpiredBy(Future<String?> Function()? expiresAt) async {
@@ -87,7 +116,7 @@ class NetworkAuthHandle extends QueuedInterceptor {
     try {
       await _onRefreshToken();
     } catch (e) {
-      if (e is DioException && e.type == DioExceptionType.badResponse) {
+      if (_isTerminalRefreshFailure(e)) {
         _triggerAuthErrorAndThrowIfNeeded(await _getAccessToken());
         return false;
       }
@@ -113,7 +142,8 @@ class NetworkAuthHandle extends QueuedInterceptor {
   ) async {
     if (!_shouldHandleAuthError(err)) return handler.next(err);
 
-    if (_failedToken == _extractToken(err.requestOptions) ||
+    final reqToken = _extractToken(err.requestOptions);
+    if ((reqToken.isNotEmpty && _failedToken == reqToken) ||
         _authConfig.endpoint == null) {
       return _handleAuthenticationError(err, handler);
     }
@@ -122,7 +152,7 @@ class NetworkAuthHandle extends QueuedInterceptor {
     try {
       token = await _getValidToken(err.requestOptions);
     } catch (e) {
-      if (e is DioException && e.type == DioExceptionType.badResponse) {
+      if (_isTerminalRefreshFailure(e)) {
         return _handleAuthenticationError(err, handler);
       }
       return handler.next(err);
@@ -176,17 +206,31 @@ class NetworkAuthHandle extends QueuedInterceptor {
   Future<Response<dynamic>> _retryRequest(
     RequestOptions options,
     String token,
-  ) {
+  ) async {
     options.headers['Authorization'] = 'Bearer $token';
 
-    return _createDio(baseUrl: options.baseUrl).fetch(options);
+    final dio = _createDio(baseUrl: options.baseUrl);
+    try {
+      return await dio.fetch(options);
+    } finally {
+      dio.close();
+    }
   }
 
   Future<void> _onRefreshToken() async {
-    final refreshToken = await _authConfig.refreshToken?.call() ?? '';
+    final refreshToken = (await _authConfig.refreshToken?.call() ?? '').trim();
+    if (refreshToken.isEmpty) {
+      throw StateError('Missing refresh token');
+    }
     final body = _authConfig.buildRequestBody?.call(refreshToken);
 
-    final response = await _createDio().post(_authConfig.endpoint!, data: body);
+    final dio = _createDio();
+    final Response<dynamic> response;
+    try {
+      response = await dio.post(_authConfig.endpoint!, data: body);
+    } finally {
+      dio.close();
+    }
 
     if (response.data == null) {
       throw DioException(
@@ -197,6 +241,7 @@ class NetworkAuthHandle extends QueuedInterceptor {
     }
 
     await _authConfig.onRefreshSuccess?.call(response.data);
+    _failedToken = null;
   }
 
   Dio _createDio({String? baseUrl}) {
@@ -217,8 +262,10 @@ class NetworkAuthHandle extends QueuedInterceptor {
   }
 
   void _triggerAuthErrorAndThrowIfNeeded(String token) {
-    if (_failedToken != token) {
+    if (token.isNotEmpty && _failedToken != token) {
       _failedToken = token;
+      _authConfig.onAuthenticationError?.call();
+    } else if (token.isEmpty) {
       _authConfig.onAuthenticationError?.call();
     }
 

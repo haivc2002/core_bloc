@@ -61,9 +61,13 @@ vec3 glassShape(vec2 p, vec2 halfSize, vec4 corners) {
   if (q.x > 0.0 && q.y > 0.0) {
     vec2 u = q / extent;
     float n = CORNER_EXPONENT;
-    float s = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
-    vec2 g = vec2(pow(u.x, n - 1.0) / extent.x, pow(u.y, n - 1.0) / extent.y)
-           * pow(max(s, 1e-4), 1.0 - n);
+    // u^(n-1) once per axis; u^n follows by one multiply (fewer pow calls).
+    vec2 un1 = pow(u, vec2(n - 1.0));
+    vec2 un = un1 * u;
+    float sn = un.x + un.y;
+    float s = pow(sn, 1.0 / n);
+    // s^(1-n) = s / s^n, and s^n is sn: no further pow.
+    vec2 g = un1 / extent * (max(s, 1e-4) / max(sn, 1e-12));
     float gl = length(g);
     if (gl < 1e-6) {
       return vec3(-min(extent.x, extent.y), normalize(sign(p)));
@@ -93,6 +97,18 @@ vec4 sampleBackdrop(vec2 position) {
   return texture(uBackdrop, backdropUV(pixel / uSize));
 }
 
+vec3 diskPair(vec2 redSource, vec2 greenSource, vec2 blueSource,
+              vec2 jitter, bool sameSource) {
+  if (sameSource) {
+    return sampleBackdrop(greenSource + jitter).rgb
+         + sampleBackdrop(greenSource - jitter).rgb;
+  }
+  return vec3(
+      sampleBackdrop(redSource + jitter).r + sampleBackdrop(redSource - jitter).r,
+      sampleBackdrop(greenSource + jitter).g + sampleBackdrop(greenSource - jitter).g,
+      sampleBackdrop(blueSource + jitter).b + sampleBackdrop(blueSource - jitter).b);
+}
+
 vec3 sampleSpectrum(vec2 redSource, vec2 greenSource, vec2 blueSource,
                     vec2 blurRadius) {
   bool sameSource = all(equal(redSource, greenSource)) && all(equal(blueSource, greenSource));
@@ -103,21 +119,15 @@ vec3 sampleSpectrum(vec2 redSource, vec2 greenSource, vec2 blueSource,
   }
   // Twelve golden-angle disk samples, paired about the center so the blur
   // cannot introduce a directional image shift. All channels share offsets.
-  const int PAIRS = 6;
-  const float GOLDEN_ANGLE = 2.3999632;
+  // Offset i is (cos, sin)(i * 2.3999632) * sqrt((i + 0.5) / 6), written out
+  // so no backend evaluates sqrt/cos/sin per pixel.
   vec3 color = vec3(0.0);
-  for (int i = 0; i < PAIRS; i++) {
-    float r = sqrt((float(i) + 0.5) / float(PAIRS));
-    float theta = float(i) * GOLDEN_ANGLE;
-    vec2 jitter = vec2(cos(theta), sin(theta)) * r * blurRadius;
-    if (sameSource) {
-      color += sampleBackdrop(greenSource + jitter).rgb + sampleBackdrop(greenSource - jitter).rgb;
-      continue;
-    }
-    color.r += sampleBackdrop(redSource + jitter).r + sampleBackdrop(redSource - jitter).r;
-    color.g += sampleBackdrop(greenSource + jitter).g + sampleBackdrop(greenSource - jitter).g;
-    color.b += sampleBackdrop(blueSource + jitter).b + sampleBackdrop(blueSource - jitter).b;
-  }
+  color += diskPair(redSource, greenSource, blueSource, vec2(0.2886751, 0.0000000) * blurRadius, sameSource);
+  color += diskPair(redSource, greenSource, blueSource, vec2(-0.3686844, 0.3377452) * blurRadius, sameSource);
+  color += diskPair(redSource, greenSource, blueSource, vec2(0.0564330, -0.6430256) * blurRadius, sameSource);
+  color += diskPair(redSource, greenSource, blueSource, vec2(0.4647029, 0.6061225) * blurRadius, sameSource);
+  color += diskPair(redSource, greenSource, blueSource, vec2(-0.8527869, -0.1508459) * blurRadius, sameSource);
+  color += diskPair(redSource, greenSource, blueSource, vec2(0.8078341, -0.5138781) * blurRadius, sameSource);
   return color / 12.0;
 }
 
@@ -207,14 +217,22 @@ void main() {
 
   // The band is a soft stroke along the outline shifted down and inset, so
   // it never touches the top rim; a vertical fade removes it near the bottom.
-  float shiftedDistance = glassShape(
-      p - vec2(0.0, INNER_SHADOW_OFFSET * logicalPixel), halfSize, corners).x;
-  float bandOffset = (shiftedDistance + INNER_SHADOW_INSET * logicalPixel)
-                   / (INNER_SHADOW_WIDTH * logicalPixel);
-  float band = exp(-bandOffset * bandOffset);
+  // Skip the second shape evaluation where the band is invisible anyway:
+  // the deep body (beyond three band radii past the shifted outline), the
+  // lower part, and a lens without glass. Shifting moves the SDF by at most
+  // the offset, so the depth test is conservative.
   float topWeight = 1.0 - smoothstep(-0.3, 0.7, p.y / halfSize.y);
   float glassAmount = clamp(uRim / RIM_AT_FULL_GLASS, 0.0, 1.0);
-  color *= 1.0 - INNER_SHADOW_OPACITY * glassAmount * band * topWeight;
+  float bandReach = (INNER_SHADOW_OFFSET + INNER_SHADOW_INSET
+                     + 3.0 * INNER_SHADOW_WIDTH) * logicalPixel;
+  if (topWeight > 0.0 && glassAmount > 0.0 && depth < bandReach) {
+    float shiftedDistance = glassShape(
+        p - vec2(0.0, INNER_SHADOW_OFFSET * logicalPixel), halfSize, corners).x;
+    float bandOffset = (shiftedDistance + INNER_SHADOW_INSET * logicalPixel)
+                     / (INNER_SHADOW_WIDTH * logicalPixel);
+    float band = exp(-bandOffset * bandOffset);
+    color *= 1.0 - INNER_SHADOW_OPACITY * glassAmount * band * topWeight;
+  }
 
   float whiteWidth = 0.85 * logicalPixel;
   if (depth >= whiteWidth + 0.5 * aa) {
