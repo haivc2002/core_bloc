@@ -6,14 +6,15 @@ import 'package:flutter/foundation.dart' show SynchronousFuture;
 
 /// Configures hardware bilinear sampling for shader image-filter inputs.
 ///
-/// Flutter replaces sampler zero's image with the live backdrop, retaining its
+/// Impeller replaces sampler zero's image with the live backdrop, retaining its
 /// sampling quality. One transparent texel supplies that sampler configuration;
 /// it never contains a scene capture and is shared for the program-cache lifetime.
 abstract final class LiquidBackdropSampler {
   static ui.Image? _texel;
   static Future<void>? _loading;
 
-  static bool get isReady => _texel != null;
+  static bool get isReady =>
+      !ui.ImageFilter.isShaderFilterSupported || _texel != null;
 
   static Future<void> ensureLoaded() {
     if (isReady) return SynchronousFuture<void>(null);
@@ -35,6 +36,10 @@ abstract final class LiquidBackdropSampler {
 
   static ui.FragmentShader createShader(ui.FragmentProgram program) {
     assert(isReady);
+    // Skia binds the cropped scene when compositing each frame.
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      return program.fragmentShader();
+    }
     return program.fragmentShader()
       ..setImageSampler(0, _texel!, filterQuality: ui.FilterQuality.low);
   }

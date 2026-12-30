@@ -194,15 +194,16 @@ thị giác; đặt từng thông số về 0 để tắt riêng viền tương 
 vẫn giữ nguyên khúc xạ và tint.
 Shader nội suy bilinear để làm mượt mép ảnh.
 Ảnh/nội dung phía sau phải do Flutter vẽ; nội dung con của kính được vẽ sau
-bộ lọc nên giữ nét. Shader không cần ticker hay chụp nền thành ảnh mỗi frame.
+bộ lọc nên giữ nét. Trên Impeller, shader không cần ticker hay chụp nền thành ảnh.
 Dùng ở kích thước hữu hạn, không xoay/nghiêng lớp kính.
 
-Android/iOS cần backend Impeller để có khúc xạ. Backend không hỗ trợ giữ blur/tint
-và báo trong debug log. `blur` điều chỉnh Gaussian blur nền trước khi khúc xạ,
+Khúc xạ chạy trên cả Impeller và Skia, tự chọn theo backend. Impeller lọc trực
+tiếp nền sống; Skia chạy cùng shader trên ảnh cắt của phần nội dung Flutter phía
+sau kính, lấy lại mỗi frame nên tốn thêm GPU. Platform view native có thể không
+có trong ảnh này. `blur` điều chỉnh Gaussian blur nền trước khi khúc xạ,
 theo logical pixel; không làm mờ icon/nội dung con hay nền ngoài miếng kính.
 `blur: 0` giữ ảnh rõ. Với nút nhỏ có thể bắt đầu ở `blur: 2` đến `4`.
-Chỉ có một tham số `blur`, mặc định là 2, dùng chung cho Impeller và backend
-dự phòng. `blur: 20` làm mờ nền; `blur: 0` chọn kính rõ.
+Chỉ có một tham số `blur`, mặc định là 2, dùng chung cho Impeller và Skia. `blur: 20` làm mờ nền; `blur: 0` chọn kính rõ.
 `PerformanceRole` kế thừa `ThoroughbredRole`, giữ giao diện/kính tĩnh nhưng
 override `enableTouchFeedback: false` để bỏ ánh sáng chạm, phóng khi giữ,
 kéo giãn và nẩy. Các widget đọc cờ này từ `roleUi`, không kiểm tra mode trực tiếp.
@@ -268,8 +269,8 @@ trước khi lọc rồi nội suy lên lại, giảm tải trên màn hình m�
 nhỏ hơn một logical pixel có thể mềm hơn sát đáy). Filter và shader được tái
 sử dụng khi cuộn. Vùng lấy mẫu chỉ bao quanh AppBar, gồm biên đệm cho kernel;
 title/icon vẫn sắc nét và leading vẫn kéo được ra ngoài toolbar.
-`PlatformRole` trên iOS 26+ dùng cùng nền này. Backend không hỗ trợ shader
-filter giữ chuyển sắc màu.
+`PlatformRole` trên iOS 26+ dùng cùng nền này. Trên Skia, hai lượt Gaussian chạy
+trên ảnh cắt của phần trang phía sau AppBar, lấy lại mỗi frame.
 
 Kiểu app bar (`WidgetAppbarType.classic` hoặc `WidgetAppbarType.liquidGlass`)
 luôn lấy từ `roleUi.appBarType`; `WidgetAppbar` không nhận tham số `type`.
@@ -300,6 +301,31 @@ TODO: Tell users more about the package: where to find more information, how to
 contribute to the package, how to file issues, what response they can expect
 from the package authors, and more.
 
+### Bottom navigation liquid glass
+
+`WidgetBottomNavigationBar` dùng như `BottomNavigationBar` của Flutter và tự
+chọn kiểu theo `roleUi.bottomNavigationBarType`. Ba tham số sau chỉ áp dụng cho
+kiểu `liquidGlass`:
+
+| Tham số | Mặc định | Tác dụng |
+| --- | --- | --- |
+| `glassColor` | màu surface hơi tối, opacity 0,6 (light); xám nhạt (dark) | màu phủ lên thanh kính |
+| `backgroundBlur` | 1 | độ mờ của nội dung phía sau thanh |
+| `highlightBlur` | 0 | độ mờ sau highlight khi nghỉ; trong lại khi chạm |
+
+```dart
+WidgetBottomNavigationBar(
+  currentIndex: index,
+  onTap: onChanged,
+  backgroundBlur: 0,
+  highlightBlur: 4,
+  items: items,
+)
+```
+
+`backgroundColor` chỉ dùng cho kiểu classic. Phần hiển thị và chuyển động giống
+package `flutter_liquid_glass_navigation`; khi sửa một bên, cập nhật bên còn lại.
+
 ### Chi phí GPU của liquid glass
 
 Liquid glass phải xử lý lại nền khi nội dung phía sau thay đổi. Cache shader
@@ -320,7 +346,7 @@ vẫn giữ cách tính từng tap để không dịch ảnh.
 Highlight bottom navigation tính vùng đệm theo độ thu ảnh, độ uốn và bán kính
 blur thực tế, thay cho vùng 70px của mô hình khúc xạ cũ. Vùng lấy mẫu vẫn đủ
 cho tia khúc xạ; các hằng số hình ảnh, viền, sigma và tương tác không bị giảm.
-Highlight ở trạng thái nghỉ không tạo backdrop filter. Khúc xạ vẫn liên tục
+Highlight ở trạng thái nghỉ chỉ tạo backdrop filter khi `highlightBlur` lớn hơn 0. Khúc xạ vẫn liên tục
 khi cuộn, không thay bằng ảnh nền tĩnh hoặc tắt khi đang chạm.
 
 Các thay đổi này giảm công việc dư thừa, không bảo đảm một nhiệt độ hay FPS

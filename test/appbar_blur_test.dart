@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Run with flutter test --enable-impeller. The toolbar is 56 logical pixels
+// Run with and without --enable-impeller. The toolbar is 56 logical pixels
 // tall and its glass extends 24 pixels over the body.
 void main() {
   for (final dpr in [2.0, 2.625, 3.0, 4.0]) {
@@ -99,7 +99,7 @@ void main() {
         }
       }
       expect(darkest, lessThan(32));
-    }, skip: !ui.ImageFilter.isShaderFilterSupported);
+    });
   }
 }
 

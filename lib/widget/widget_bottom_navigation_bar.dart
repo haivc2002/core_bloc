@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:core_bloc/common/liquid_backdrop_sampler.dart';
+import 'package:core_bloc/common/sampled_backdrop_layer.dart';
 import 'package:core_bloc/core_bloc.dart';
 import 'package:core_bloc/overlay/touch_reactive_surface.dart';
 import 'package:flutter/material.dart';
@@ -21,6 +22,7 @@ typedef _ItemBuilder = Widget Function(
   int index,
   double position,
   RRect selection,
+  double glassStrength,
 );
 
 /// Hệ số co giãn của một trục (cột 0 cho X, cột 4 cho Y) từ ma trận thế giới.
@@ -34,6 +36,21 @@ class WidgetBottomNavigationBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int>? onTap;
   final Color? backgroundColor;
+
+  /// Tint of the liquid glass; [backgroundColor] only paints the classic bar.
+  /// Its opacity sets how much of the page shows through. Defaults to a
+  /// slightly darkened [ColorScheme.surface] at 60% in light themes and a
+  /// faint grey in dark themes.
+  final Color? glassColor;
+
+  /// Gaussian blur of the page behind the liquid bar, in logical pixels. Zero
+  /// is clear glass.
+  final double backgroundBlur;
+
+  /// Gaussian blur behind the resting liquid highlight, in logical pixels.
+  /// Icons and labels stay sharp. It clears while the highlight is lifted.
+  final double highlightBlur;
+
   final Color? selectedItemColor;
   final Color? unselectedItemColor;
   final BottomNavigationBarType? type;
@@ -52,6 +69,9 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     this.currentIndex = 0,
     this.onTap,
     this.backgroundColor,
+    this.glassColor,
+    this.backgroundBlur = 1.0,
+    this.highlightBlur = 0.0,
     this.selectedItemColor,
     this.unselectedItemColor,
     this.type,
@@ -63,7 +83,8 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     this.unselectedFontSize = 12.0,
     this.selectedLabelStyle,
     this.unselectedLabelStyle,
-  });
+  }) : assert(backgroundBlur >= 0 && backgroundBlur < double.infinity),
+       assert(highlightBlur >= 0 && highlightBlur < double.infinity);
 
   @override
   Widget build(BuildContext context) {
@@ -150,22 +171,41 @@ class WidgetBottomNavigationBar extends StatelessWidget {
       currentIndex: currentIndex,
       onTap: onTap,
       enableTouchFeedback: roleUi.enableTouchFeedback,
-      itemBuilder: (context, index, position, selection) =>
-          _buildLiquidItem(context, index, height, position, selection),
+      itemBuilder: (context, index, position, selection, glassStrength) =>
+          _buildLiquidItem(
+            context,
+            index,
+            height,
+            position,
+            selection,
+            glassStrength,
+          ),
       background: _buildGlassBackground(context),
+      highlightBlur: highlightBlur,
+      tint: _glassTint(context),
     );
   }
 
-  Widget _buildGlassBackground(BuildContext context) {
+  Color _glassTint(BuildContext context) {
     final theme = Theme.of(context);
+    return glassColor ??
+        (theme.brightness == Brightness.light
+            // Slightly below white, leaving room for the touch light to lift it.
+            ? Color.lerp(
+                theme.colorScheme.surface,
+                Colors.black,
+                0.11,
+              )!.withValues(alpha: 0.6)
+            : const Color(0x2AD9D9D9));
+  }
+
+  Widget _buildGlassBackground(BuildContext context) {
     return WidgetLiquidGlass(
-      tint: theme.brightness == Brightness.light
-          ? theme.colorScheme.surface.op6
-          : const Color(0x2AD9D9D9),
+      tint: _glassTint(context),
       enableTouchFeedback: false,
-      blur: 1,
+      blur: backgroundBlur,
       lightRimIntensity: 0.02,
-      darkRimIntensity: 0.7,
+      darkRimIntensity: 0.12,
       borderRadius: BorderRadius.circular(100),
       child: const SizedBox.expand(),
     );
@@ -202,6 +242,7 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     double height,
     double position,
     RRect selection,
+    double glassStrength,
   ) {
     final item = items[index];
     final selectedIndex = position.round();
@@ -224,6 +265,7 @@ class WidgetBottomNavigationBar extends StatelessWidget {
                 itemContext,
                 item,
                 selection,
+                glassStrength,
                 progress,
                 colors,
                 showLabel,
@@ -239,6 +281,7 @@ class WidgetBottomNavigationBar extends StatelessWidget {
     BuildContext itemContext,
     BottomNavigationBarItem item,
     RRect selection,
+    double glassStrength,
     double progress,
     ({Color active, Color inactive}) colors,
     bool showLabel,
@@ -249,6 +292,7 @@ class WidgetBottomNavigationBar extends StatelessWidget {
         _NavigationIconReveal(
           itemContext: itemContext,
           selection: selection,
+          glassStrength: glassStrength,
           icon: item.icon,
           activeIcon: item.activeIcon,
           iconSize: iconSize,
@@ -261,6 +305,7 @@ class WidgetBottomNavigationBar extends StatelessWidget {
           _NavigationContentReveal(
             itemContext: itemContext,
             selection: selection,
+            glassStrength: glassStrength,
             progress: progress,
             activeChild: _buildLiquidLabel(
               itemContext,
@@ -335,6 +380,7 @@ class _NavigationIconReveal extends StatelessWidget {
   const _NavigationIconReveal({
     required this.itemContext,
     required this.selection,
+    required this.glassStrength,
     required this.icon,
     required this.activeIcon,
     required this.iconSize,
@@ -345,6 +391,7 @@ class _NavigationIconReveal extends StatelessWidget {
 
   final BuildContext itemContext;
   final RRect selection;
+  final double glassStrength;
   final Widget icon;
   final Widget activeIcon;
   final double iconSize;
@@ -352,8 +399,8 @@ class _NavigationIconReveal extends StatelessWidget {
   final Color activeColor;
   final double progress;
 
-  /// Subtree dùng chung (kể cả GlobalKey lồng nhau) chỉ được mount một lần.
-  /// Icon chuẩn thì có thể vẽ an toàn với cả hai theme và mặt nạ.
+  /// A shared subtree (including nested GlobalKeys) may only be mounted once.
+  /// A plain Icon is safe to paint twice, with both themes and masks.
   bool get _mountsOnce =>
       identical(icon, activeIcon) && (icon is! Icon || icon.key is GlobalKey);
 
@@ -365,11 +412,17 @@ class _NavigationIconReveal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (_mountsOnce) {
-      return _themed(icon, Color.lerp(inactiveColor, activeColor, progress));
+      return _LensMagnifier(
+        itemContext: itemContext,
+        center: selection.center,
+        strength: glassStrength * progress,
+        child: _themed(icon, Color.lerp(inactiveColor, activeColor, progress)),
+      );
     }
     return _NavigationContentReveal(
       itemContext: itemContext,
       selection: selection,
+      glassStrength: glassStrength,
       progress: progress,
       activeChild: _themed(activeIcon, activeColor),
       child: _themed(icon, inactiveColor),
@@ -381,6 +434,7 @@ class _NavigationContentReveal extends StatelessWidget {
   const _NavigationContentReveal({
     required this.itemContext,
     required this.selection,
+    required this.glassStrength,
     required this.progress,
     required this.child,
     required this.activeChild,
@@ -388,6 +442,7 @@ class _NavigationContentReveal extends StatelessWidget {
 
   final BuildContext itemContext;
   final RRect selection;
+  final double glassStrength;
   final double progress;
   final Widget child;
   final Widget activeChild;
@@ -411,7 +466,14 @@ class _NavigationContentReveal extends StatelessWidget {
             selection: selection,
             inside: inside,
           ),
-          child: child,
+          child: inside
+              ? _LensMagnifier(
+                  itemContext: itemContext,
+                  center: selection.center,
+                  strength: glassStrength,
+                  child: child,
+                )
+              : child,
         ),
       ),
     );
@@ -455,6 +517,97 @@ class _NavigationIconClipper extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(_NavigationIconClipper oldClipper) => true;
+}
+
+/// Enlarges the content seen through the lifted lens. Like on iOS, each item
+/// grows about its own centre, so icons stay in line with their part outside
+/// the glass. Only painting changes, not layout or hit testing.
+class _LensMagnifier extends SingleChildRenderObjectWidget {
+  const _LensMagnifier({
+    required this.itemContext,
+    required this.center,
+    required this.strength,
+    required super.child,
+  });
+
+  final BuildContext itemContext;
+
+  /// Lens centre in the coordinates of the item.
+  final Offset center;
+  final double strength;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLensMagnifier(itemContext, center, strength);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderLensMagnifier renderObject,
+  ) => renderObject.update(itemContext, center, strength);
+}
+
+class _RenderLensMagnifier extends RenderProxyBox {
+  _RenderLensMagnifier(this._itemContext, this._center, this._strength);
+
+  // Size of icons and labels in the fully lifted lens, relative to rest.
+  static const _contentZoom = 1.12;
+
+  BuildContext _itemContext;
+  Offset _center;
+  double _strength;
+
+  void update(BuildContext itemContext, Offset center, double strength) {
+    if (_itemContext == itemContext &&
+        _center == center &&
+        _strength == strength) {
+      return;
+    }
+    _itemContext = itemContext;
+    _center = center;
+    _strength = strength;
+    markNeedsPaint();
+  }
+
+  Matrix4 _transform() {
+    final itemBox = _itemContext.findRenderObject()! as RenderBox;
+    final lens = globalToLocal(_center, ancestor: itemBox);
+    final item = globalToLocal(
+      itemBox.size.center(Offset.zero),
+      ancestor: itemBox,
+    );
+    final zoom = 1 + (_contentZoom - 1) * _strength;
+    // The lens shrinks everything it refracts about its centre, which bends
+    // the bar's edge inward. Undo that here, or the content would shrink too.
+    final undo = 1 / _RenderNavigationGlass._bodyScale(_strength);
+    return Matrix4.identity()
+      ..translateByDouble(lens.dx, lens.dy, 0, 1)
+      ..scaleByDouble(undo, undo, 1, 1)
+      ..translateByDouble(item.dx - lens.dx, item.dy - lens.dy, 0, 1)
+      ..scaleByDouble(zoom, zoom, 1, 1)
+      ..translateByDouble(-item.dx, -item.dy, 0, 1);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_strength == 0) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      _transform(),
+      super.paint,
+      oldLayer: layer as TransformLayer?,
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    if (_strength != 0) transform.multiply(_transform());
+  }
 }
 
 // ───────── Motion ─────────
@@ -663,7 +816,7 @@ class _LiquidNavigationMotion extends ChangeNotifier {
     _ticker.start();
   }
 
-  /// Đưa mọi thứ về trạng thái nghỉ tại `_target` và dừng ticker.
+  /// Puts everything at rest on `_target` and stops the ticker.
   void _settle() {
     _position.reset(_target);
     _startEdge.reset(0);
@@ -680,9 +833,9 @@ class _LiquidNavigationMotion extends ChangeNotifier {
   void _tick(Duration elapsed) {
     var remaining =
         ((elapsed - _lastTick).inMicroseconds / Duration.microsecondsPerSecond)
-            // A heavy destination frame must not skip the tap's travel.
-            // Dragging still tracks the finger in real time.
-            .clamp(0.0, _finishTap && !_nearDestination ? 1 / 30 : 1.0);
+        // A heavy destination frame must not skip the tap's travel.
+        // Dragging still tracks the finger in real time.
+        .clamp(0.0, _finishTap && !_nearDestination ? 1 / 30 : 1.0);
     _lastTick = elapsed;
     if (remaining == 0) return;
 
@@ -816,6 +969,8 @@ class _LiquidNavigationSurface extends StatefulWidget {
     required this.enableTouchFeedback,
     required this.itemBuilder,
     required this.background,
+    required this.highlightBlur,
+    required this.tint,
   });
 
   final double width;
@@ -826,6 +981,10 @@ class _LiquidNavigationSurface extends StatefulWidget {
   final bool enableTouchFeedback;
   final _ItemBuilder itemBuilder;
   final Widget background;
+  final double highlightBlur;
+
+  /// Tint of [background]; sets the strength of the touch light.
+  final Color tint;
 
   @override
   State<_LiquidNavigationSurface> createState() =>
@@ -835,9 +994,19 @@ class _LiquidNavigationSurface extends StatefulWidget {
 class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     with SingleTickerProviderStateMixin {
   static const _highlightPressedScale = 1.112;
+  // Extra width of the lifted lens: like on iOS it reaches past its own item,
+  // which keeps a long label clear of the bent edge. At either end of the bar
+  // only the inner side widens, so the lens stays on the screen.
+  static const _lensExtraWidth = 12.0;
+  // Extra height, for a clear gap between the lens and the bar inside it.
+  static const _lensExtraHeight = 1.0;
   static const _selectionInset = 4.0;
   static const _tapDuration = Duration(milliseconds: 220);
   static const _dragSlop = 6.0;
+  // Touch light over dark and over white glass. White light needs far more
+  // strength to read on a bright surface; colors in between are interpolated.
+  static const _darkGlow = 0.18;
+  static const _brightGlow = 0.95;
   // iOS-like lift: faint, wide and only below. A negative spread pulls the
   // shadow inside the silhouette so nothing shows above or beside it, and no
   // dark band sits where the glass rim refracts just outside its edge.
@@ -851,17 +1020,16 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   ];
   static const _lensShadows = [
     BoxShadow(
-      color: Color(0x2E000000),
+      color: Color(0x1A000000),
       blurRadius: 22,
       spreadRadius: -10,
       offset: Offset(0, 16),
     ),
   ];
-  // Where the lifted lens hangs past the menu, the page behind it takes the
-  // menu's shadow tone, so the glass refracts a darker backdrop there.
-  static const _lensBackdropTint = Color(0x0C000000);
-
   final _menuKey = GlobalKey();
+
+  /// Inside the touch feedback, so it follows the bar's scale and stretch.
+  final _barKey = GlobalKey();
   late final _LiquidNavigationMotion _motion;
   int? _pointer;
   Offset? _downPoint;
@@ -877,8 +1045,8 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   double _highlightScale(double progress) =>
       1 + (_highlightPressedScale - 1) * progress;
 
-  /// Đảo chỉ số theo hướng chữ (RTL) — phép đảo là đối xứng nên dùng được
-  /// cả hai chiều logical ⇄ physical.
+  /// Mirrors an index for RTL. The mapping is symmetric, so it converts
+  /// both ways between logical and physical order.
   double _mirror(BuildContext context, num index) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     return (rtl ? widget.itemCount - 1 - index : index).toDouble();
@@ -1016,11 +1184,11 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       key: _menuKey,
       width: widget.width,
       height: widget.height,
-      child: _buildMenuFeedback(_buildInteractive()),
+      child: _buildMenuFeedback(),
     );
   }
 
-  Widget _buildInteractive() {
+  Widget _buildInteractive(Widget? lighting) {
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _onDown,
@@ -1029,31 +1197,40 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       onPointerCancel: _onCancel,
       child: AnimatedBuilder(
         animation: _motion,
-        builder: (context, _) => _buildSurface(context, _motion.sizeProgress),
+        builder: (context, _) =>
+            _buildSurface(context, _motion.sizeProgress, lighting),
       ),
     );
   }
 
-  Widget _buildMenuFeedback(Widget child) {
-    if (!_motionEnabled) return child;
+  Widget _buildMenuFeedback() {
+    if (!_motionEnabled) return _buildInteractive(null);
+    final light = Theme.of(context).brightness == Brightness.light;
+    final body = Color.alphaBlend(
+      widget.tint,
+      light ? Colors.white : Colors.black,
+    ).computeLuminance();
     return TouchReactiveSurface(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(100),
       clipChild: false,
-      foregroundLighting: false,
-      glowOpacity: 0.2,
+      glowOpacity: _darkGlow + (_brightGlow - _darkGlow) * body * body,
       rimOpacity: 0.35,
       rimWidth: 0.65,
-      pressedScale: 1.05,
-      maxStretch: 0.24,
-      pullSensitivity: 0.05,
+      pressedScale: 1.025,
+      maxStretch: 0.14,
+      pullSensitivity: 0.03,
       pullResponseDuration: const Duration(milliseconds: 70),
       bounceOnRelease: true,
-      child: child,
+      builder: (context, lighting) => _buildInteractive(lighting),
     );
   }
 
-  Widget _buildSurface(BuildContext context, double progress) {
+  Widget _buildSurface(
+    BuildContext context,
+    double progress,
+    Widget? lighting,
+  ) {
     final left = _mirror(context, _motion.position) * _itemWidth;
     final lens = _highlightShape(context, left, progress);
     final bar = Offset.zero & Size(widget.width, widget.height);
@@ -1062,11 +1239,12 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
       Radius.circular(widget.height / 2),
     );
     return Stack(
+      key: _barKey,
       clipBehavior: Clip.none,
       children: [
         // A soft ambient shadow under the whole menu.
         Positioned.fill(
-          // Not behind the lens: there the backdrop tint sets the tone, and
+          // Not behind the lens: there the lens shades the page itself, and
           // stacking both made the part below the bar darker than the rest.
           child: _OuterShadow(
             shape: menuShape,
@@ -1074,28 +1252,11 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
             cutout: lens.shape,
           ),
         ),
-        Positioned.fill(child: widget.background),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: _OutsideTintPainter(
-                area: lens.shape,
-                exclude: menuShape,
-                color: _lensBackdropTint.withValues(
-                  alpha: _lensBackdropTint.a * _motion.glassStrength,
-                ),
-              ),
-            ),
-          ),
-        ),
-        _buildSelection(lens),
-        // The lifted lens casts a clearer shadow, fading with its glass. It
-        // stays on the menu: outside it the backdrop tint already darkens the
-        // page, and stacking both would leave a darker patch at the bar's end.
+        // The lifted lens casts its own, below the bar's glass like on iOS, so
+        // it shows on the page under the bar and barely through the bar.
         Positioned.fill(
           child: _OuterShadow(
             shape: lens.shape,
-            within: menuShape,
             shadows: [
               for (final shadow in _lensShadows)
                 shadow.copyWith(
@@ -1106,8 +1267,13 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
             ],
           ),
         ),
+        Positioned.fill(child: widget.background),
+        // Above the tint, which would absorb it, and below the items and the
+        // lens, so icons keep their contrast and the lens refracts the light.
+        if (lighting != null) Positioned.fill(child: lighting),
+        _buildSelection(lens),
         Positioned.fill(child: _buildItems(context, lens.shape)),
-        _buildHighlight(lens, _motion.glassStrength),
+        _buildHighlight(lens, _motion.glassStrength, _lensEnds(left)),
       ],
     );
   }
@@ -1123,6 +1289,7 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
               index,
               _motion.position,
               shape.shift(Offset(-_mirror(context, index) * _itemWidth, 0)),
+              _motion.glassStrength,
             ),
           ),
       ],
@@ -1130,16 +1297,27 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   }
 
   Widget _buildSelection(_LensShape lens) {
+    final resting = 1 - _motion.glassStrength;
+    final borderRadius = BorderRadius.all(lens.restRadius);
+    final fill = DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.14 * resting),
+        borderRadius: borderRadius,
+      ),
+    );
+    // Painted under the items, so only the bar and the page are blurred.
+    final blur = widget.highlightBlur * resting;
     return _buildDeformed(
       lens,
-      DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(
-            alpha: 0.14 * (1 - _motion.glassStrength),
-          ),
-          borderRadius: BorderRadius.circular(lens.rest.height / 2),
-        ),
-      ),
+      blur > 0
+          ? ClipRRect(
+              borderRadius: borderRadius,
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: fill,
+              ),
+            )
+          : fill,
     );
   }
 
@@ -1153,8 +1331,8 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     );
   }
 
-  /// The lens is the resting pill scaled per axis, like iOS: corners become
-  /// elliptical and the sides stay fully round. The two horizontal edges
+  /// The lens is the resting pill scaled per axis, like iOS, with its sides
+  /// always fully round. The two horizontal edges
   /// still move independently, so the scale is anchored on a shifting centre
   /// (the leading edge holds while the trailing edge catches up).
   _LensShape _highlightShape(
@@ -1164,14 +1342,21 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
   ) {
     final bounds = _highlightBounds(left, progress);
     final scale = _highlightScale(progress);
-    final rest = Size(bounds.width * scale, bounds.height * scale);
+    final extra = _lensExtraWidth / 2 * progress;
+    final extraLeft = extra * (left / _itemWidth).clamp(0.0, 1.0);
+    final extraRight =
+        extra * (widget.itemCount - 1 - left / _itemWidth).clamp(0.0, 1.0);
+    final rest = Size(
+      bounds.width * scale + extraLeft + extraRight,
+      bounds.height * scale + _lensExtraHeight * progress,
+    );
     final height = rest.height * _motion.scaleY;
     final edges = _motion.edges;
     // Logical edges are in index order; RTL lays indices out right-to-left.
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final leftShift = (rtl ? -edges.end : edges.start) * _itemWidth;
     final rightShift = (rtl ? -edges.start : edges.end) * _itemWidth;
-    final center = bounds.center;
+    final center = bounds.center.translate((extraRight - extraLeft) / 2, 0);
     final rect = Rect.fromLTRB(
       center.dx - rest.width / 2 + leftShift,
       center.dy - height / 2,
@@ -1183,14 +1368,18 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     );
     final scaleX = rest.width == 0 ? 1.0 : rect.width / rest.width;
     final scaleY = rest.height == 0 ? 1.0 : rect.height / rest.height;
+    // Stretched, the ends lengthen with the lens. Squashed, they must not
+    // narrow with it: that leaves a long flat top and a boxy outline, so they
+    // stay as round as the lens is tall and it swells into a ball.
     final radius = rest.height / 2;
+    final radiusX = math.min(radius * math.max(scaleX, scaleY), rect.width / 2);
     return (
-      shape: RRect.fromRectXY(
-        rect,
-        math.min(radius * scaleX, rect.width / 2),
-        radius * scaleY,
-      ),
+      shape: RRect.fromRectXY(rect, radiusX, radius * scaleY),
       rest: rest,
+      restRadius: Radius.elliptical(
+        scaleX == 0 ? radius : radiusX / scaleX,
+        radius,
+      ),
       scaleX: scaleX,
       scaleY: scaleY,
     );
@@ -1215,36 +1404,56 @@ class _LiquidNavigationSurfaceState extends State<_LiquidNavigationSurface>
     );
   }
 
-  Widget _buildHighlight(_LensShape lens, double glassStrength) {
+  /// Reaches 1 on the first or last item and fades out half an item away,
+  /// where the end of the bar has left the lens.
+  _LensEnds _lensEnds(double left) {
+    final index = left / _itemWidth;
+    double nearness(double distance) => (1 - 2 * distance).clamp(0.0, 1.0);
+    return (
+      left: nearness(index),
+      right: nearness(widget.itemCount - 1 - index),
+    );
+  }
+
+  Widget _buildHighlight(
+    _LensShape lens,
+    double glassStrength,
+    _LensEnds ends,
+  ) {
     return _buildDeformed(
       lens,
       _NavigationGlass(
-        cornerRadius: lens.rest.height / 2,
+        cornerRadius: lens.restRadius,
         strength: glassStrength,
         dispersionProgress: _motion.dispersionProgress,
+        ends: ends,
+        barKey: _barKey,
       ),
     );
   }
 }
 
-typedef _LensShape = ({RRect shape, Size rest, double scaleX, double scaleY});
+typedef _LensShape = ({
+  RRect shape,
+  Size rest,
+
+  /// Corner radius of [rest], before the scale.
+  Radius restRadius,
+  double scaleX,
+  double scaleY,
+});
+
+/// How far the lens is over the bar's left and right end, from 0 to 1.
+typedef _LensEnds = ({double left, double right});
 
 /// Paints shadows only outside [shape]. Glass layers sample whatever is
 /// painted beneath them, so a shadow under the glass would darken its body;
 /// keeping the inside clear leaves only the natural darkening at the rim.
 class _OuterShadow extends StatelessWidget {
-  const _OuterShadow({
-    required this.shape,
-    required this.shadows,
-    this.within,
-    this.cutout,
-  });
+  const _OuterShadow({required this.shape, required this.shadows, this.cutout});
 
   final RRect shape;
   final List<BoxShadow> shadows;
-
-  /// When set, the shadow is only painted inside this shape.
-  final RRect? within;
 
   /// When set, the shadow is never painted inside this shape.
   final RRect? cutout;
@@ -1255,49 +1464,16 @@ class _OuterShadow extends StatelessWidget {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
-      child: CustomPaint(
-        painter: _OuterShadowPainter(shape, shadows, within, cutout),
-      ),
+      child: CustomPaint(painter: _OuterShadowPainter(shape, shadows, cutout)),
     );
   }
-}
-
-/// Fills [area] except where it overlaps [exclude]. Hard-edged on purpose: a
-/// blur would leak a dark halo past the lens onto the page and into the bar;
-/// the lens rim already softens the edge it refracts.
-class _OutsideTintPainter extends CustomPainter {
-  const _OutsideTintPainter({
-    required this.area,
-    required this.exclude,
-    required this.color,
-  });
-
-  final RRect area;
-  final RRect exclude;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (color.a == 0 || area.isEmpty) return;
-    final path = Path.combine(
-      PathOperation.difference,
-      Path()..addRRect(area),
-      Path()..addRRect(exclude),
-    );
-    canvas.drawPath(path, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_OutsideTintPainter old) =>
-      old.area != area || old.exclude != exclude || old.color != color;
 }
 
 class _OuterShadowPainter extends CustomPainter {
-  const _OuterShadowPainter(this.shape, this.shadows, this.within, this.cutout);
+  const _OuterShadowPainter(this.shape, this.shadows, this.cutout);
 
   final RRect shape;
   final List<BoxShadow> shadows;
-  final RRect? within;
   final RRect? cutout;
 
   @override
@@ -1316,8 +1492,6 @@ class _OuterShadowPainter extends CustomPainter {
       ),
     );
     canvas.save();
-    final within = this.within;
-    if (within != null) canvas.clipRRect(within);
     canvas.clipPath(
       Path.combine(
         PathOperation.difference,
@@ -1337,15 +1511,14 @@ class _OuterShadowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_OuterShadowPainter old) =>
       old.shape != shape ||
-      old.within != within ||
       old.cutout != cutout ||
       !listEquals(old.shadows, shadows);
 }
 
 // ───────── Highlight glass ─────────
 
-/// Nạp shader highlight một lần, dùng chung cho mọi instance.
-/// Lỗi thì reset cache (để lần sau thử lại) và ném lại cho nơi gọi báo lỗi.
+/// Loads the highlight shader once and shares it between instances.
+/// On failure, clears the cache for a later retry and rethrows to the caller.
 abstract final class _HighlightProgram {
   static const _packageAsset =
       'packages/core_bloc/shaders/liquid_navigation_highlight.frag';
@@ -1371,11 +1544,17 @@ class _NavigationGlass extends StatefulWidget {
     required this.cornerRadius,
     required this.strength,
     required this.dispersionProgress,
+    required this.ends,
+    required this.barKey,
   });
 
-  final double cornerRadius;
+  final Radius cornerRadius;
   final double strength;
   final double dispersionProgress;
+  final _LensEnds ends;
+
+  /// Box of the whole bar, whose outline the lens shades around.
+  final GlobalKey barKey;
 
   @override
   State<_NavigationGlass> createState() => _NavigationGlassState();
@@ -1387,7 +1566,6 @@ class _NavigationGlassState extends State<_NavigationGlass> {
   @override
   void initState() {
     super.initState();
-    if (!ui.ImageFilter.isShaderFilterSupported) return;
 
     final program = _HighlightProgram.cached;
     program != null && LiquidBackdropSampler.isReady
@@ -1429,6 +1607,8 @@ class _NavigationGlassState extends State<_NavigationGlass> {
       cornerRadius: widget.cornerRadius,
       strength: widget.strength,
       dispersionProgress: widget.dispersionProgress,
+      ends: widget.ends,
+      barKey: widget.barKey,
       pixelRatio: View.of(context).devicePixelRatio,
       child: const SizedBox.expand(),
     );
@@ -1441,14 +1621,18 @@ class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
     required this.cornerRadius,
     required this.strength,
     required this.dispersionProgress,
+    required this.ends,
+    required this.barKey,
     required this.pixelRatio,
     required super.child,
   });
 
   final ui.FragmentShader shader;
-  final double cornerRadius;
+  final Radius cornerRadius;
   final double strength;
   final double dispersionProgress;
+  final _LensEnds ends;
+  final GlobalKey barKey;
   final double pixelRatio;
 
   @override
@@ -1458,6 +1642,8 @@ class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
         cornerRadius,
         strength,
         dispersionProgress,
+        ends,
+        barKey,
         pixelRatio,
       );
 
@@ -1471,6 +1657,8 @@ class _NavigationGlassFilter extends SingleChildRenderObjectWidget {
       cornerRadius,
       strength,
       dispersionProgress,
+      ends,
+      barKey,
       pixelRatio,
     );
   }
@@ -1482,27 +1670,32 @@ class _RenderNavigationGlass extends RenderProxyBox {
     this._cornerRadius,
     this._strength,
     this._dispersionProgress,
+    this._ends,
+    this._barKey,
     this._pixelRatio,
   );
 
   // One constant image scale throughout the body; no boundary scale ramp.
-  static const _imageScale = 0.92;
+  static const _imageScale = 0.88;
+  static double _bodyScale(double strength) => 1 - (1 - _imageScale) * strength;
   // Peak local stretch at the rim. 1 means no edge stretch; UVs keep their order.
   static const _edgeZoom = 4.5;
   // Bounded wavelength-power separation, independent of zoom saturation.
-  static const _dispersion = 1.18;
+  static const _dispersion = 1.2;
   // Logical pixels inward from left/right and top/bottom, respectively.
   // Zoom grows toward the silhouette only within this band. Zero disables
   // the edge effects on that axis. Corners blend both widths.
-  static const _edgeWidthHorizontal = 15.0;
-  static const _edgeWidthVertical = 8.0;
-  // Maximum spiral blur radius in the edge band; zero disables blur.
-  static const _edgeBlur = 0.45;
+  static const _edgeWidthHorizontal = 20.0;
+  static const _edgeWidthVertical = 10.0;
+  // Maximum disk blur radius in the edge band; zero disables blur.
+  static const _edgeBlur = 0.8;
 
   ui.FragmentShader _shader;
-  double _cornerRadius;
+  Radius _cornerRadius;
   double _strength;
   double _dispersionProgress;
+  _LensEnds _ends;
+  GlobalKey _barKey;
   double _pixelRatio;
   final _clipLayer = LayerHandle<ClipRectLayer>();
   ui.ImageFilter? _filter;
@@ -1510,9 +1703,11 @@ class _RenderNavigationGlass extends RenderProxyBox {
 
   void update(
     ui.FragmentShader shader,
-    double cornerRadius,
+    Radius cornerRadius,
     double strength,
     double dispersionProgress,
+    _LensEnds ends,
+    GlobalKey barKey,
     double pixelRatio,
   ) {
     if (_shader != shader) _filter = null;
@@ -1520,6 +1715,8 @@ class _RenderNavigationGlass extends RenderProxyBox {
     _cornerRadius = cornerRadius;
     _strength = strength;
     _dispersionProgress = dispersionProgress;
+    _ends = ends;
+    _barKey = barKey;
     _pixelRatio = pixelRatio;
     markNeedsPaint();
   }
@@ -1530,25 +1727,23 @@ class _RenderNavigationGlass extends RenderProxyBox {
   @override
   BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
 
-  /// Uniform của shader, bắt đầu từ chỉ số 2 (0 và 1 là kích thước ảnh nền).
-  List<double> _uniforms(Offset origin, double scaleX, double scaleY) {
+  /// Shader uniforms from index 2 (0 and 1 hold the backdrop size).
+  List<double> _uniforms(
+    Offset origin,
+    double scaleX,
+    double scaleY,
+    Offset shift,
+  ) {
     final unit = math.max(1.0, size.shortestSide);
-    final corners = BorderRadius.circular(_cornerRadius)
-        .toRRect(Offset.zero & size)
-        .scaleRadii();
     return <double>[
-      corners.tlRadiusX / unit,
-      corners.trRadiusX / unit,
-      corners.blRadiusX / unit,
-      corners.brRadiusX / unit,
+      _cornerRadius.x / unit,
+      _cornerRadius.y / unit,
       _edgeWidthHorizontal / unit,
       _edgeWidthVertical / unit,
       1 + (_edgeZoom - 1) * _strength,
       _dispersion * _dispersionProgress,
-      0,
-      0,
-      0,
-      0,
+      _ends.left,
+      _ends.right,
       0.07 * _strength,
       1 / unit,
       origin.dx,
@@ -1557,8 +1752,25 @@ class _RenderNavigationGlass extends RenderProxyBox {
       size.height * _pixelRatio,
       scaleX,
       scaleY,
-      1 - (1 - _imageScale) * _strength,
+      _bodyScale(_strength),
       _edgeBlur * _strength,
+      ..._barUniforms(shift),
+    ];
+  }
+
+  /// The bar's outline on screen: origin, size and end radius along X.
+  List<double> _barUniforms(Offset shift) {
+    final bar = _barKey.currentContext!.findRenderObject()! as RenderBox;
+    final storage = bar.getTransformTo(null).storage;
+    final origin = bar.localToGlobal(Offset.zero) * _pixelRatio + shift;
+    final scaleX = _axisScale(storage, 0) * _pixelRatio;
+    final scaleY = _axisScale(storage, 4) * _pixelRatio;
+    return [
+      origin.dx,
+      origin.dy,
+      bar.size.width * scaleX,
+      bar.size.height * scaleY,
+      bar.size.height / 2 * scaleX,
     ];
   }
 
@@ -1568,18 +1780,29 @@ class _RenderNavigationGlass extends RenderProxyBox {
 
     final storage = getTransformTo(null).storage;
     final origin = localToGlobal(Offset.zero) * _pixelRatio;
-    final values = _uniforms(
-      origin,
-      _axisScale(storage, 0),
-      _axisScale(storage, 4),
-    );
+    final scaleX = _axisScale(storage, 0);
+    final scaleY = _axisScale(storage, 4);
+    final margin = _sampleMargin();
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      final pixels = Offset(scaleX, scaleY) * _pixelRatio;
+      final inset = pixels * margin;
+      context.addLayer(
+        SampledBackdropLayer(
+          shader: _shader,
+          uniforms: _uniforms(inset, scaleX, scaleY, inset - origin),
+          bounds: (offset & size).inflate(margin),
+          pixelsPerUnit: pixels,
+        ),
+      );
+      return;
+    }
 
-    _refreshFilter(values);
-    _pushBackdropFilter(context, offset, paintChild: super.paint);
+    _refreshFilter(_uniforms(origin, scaleX, scaleY, Offset.zero));
+    _pushBackdropFilter(context, offset, margin, paintChild: super.paint);
   }
 
-  /// ImageFilter.shader chụp lại uniform tại thời điểm tạo, nên chỉ dựng lại
-  /// khi hình học hoặc cài đặt thay đổi; kéo thả vẫn cập nhật bình thường.
+  /// ImageFilter.shader snapshots uniforms when created, so rebuild it only
+  /// when geometry or settings change; dragging still updates it.
   void _refreshFilter(List<double> values) {
     if (_filter != null && listEquals(_lastValues, values)) return;
 
@@ -1590,19 +1813,10 @@ class _RenderNavigationGlass extends RenderProxyBox {
     _lastValues = values;
   }
 
-  void _pushBackdropFilter(
-    PaintingContext context,
-    Offset offset, {
-    required PaintingContextCallback paintChild,
-  }) {
-    layer ??= BackdropFilterLayer();
-    final backdrop = layer!
-      ..filter = _filter
-      ..blendMode = BlendMode.srcOver;
-
+  double _sampleMargin() {
     // Keep source pixels available for the fixed body scale and edge blur,
     // without filtering the whole screen for a small highlight.
-    final imageScale = 1 - (1 - _imageScale) * _strength;
+    final imageScale = _bodyScale(_strength);
     final zoom = 1 + (_edgeZoom - 1) * _strength;
     final amplitude = 1 - 1 / zoom;
     final separation = 0.16 * _dispersion * _dispersionProgress * amplitude;
@@ -1618,7 +1832,20 @@ class _RenderNavigationGlass extends RenderProxyBox {
     // old Snell model's 70px depth. Include the disk radius and bilinear AA.
     final bendMargin = 0.6 * edgeWidth * redAmplitude / imageScale;
     final blurMargin = _edgeBlur * _strength * amplitude / imageScale;
-    final margin = (zoomMargin + bendMargin + blurMargin + 2).ceilToDouble();
+    return (zoomMargin + bendMargin + blurMargin + 2).ceilToDouble();
+  }
+
+  void _pushBackdropFilter(
+    PaintingContext context,
+    Offset offset,
+    double margin, {
+    required PaintingContextCallback paintChild,
+  }) {
+    layer ??= BackdropFilterLayer();
+    final backdrop = layer!
+      ..filter = _filter
+      ..blendMode = BlendMode.srcOver;
+
     _clipLayer.layer = context.pushClipRect(
       needsCompositing,
       offset,

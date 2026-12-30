@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Run with flutter test --enable-impeller. Red/green encode the sampled X/Y,
+// Run with and without --enable-impeller. Red/green encode the sampled X/Y,
 // so these assertions check the live shader's ray direction, without blur,
 // tint or reflection hiding a flat, mirrored strip.
 void main() {
@@ -72,7 +72,6 @@ void main() {
         expect(redShift(upperLeft, square), greaterThan(5));
         expect(tester.takeException(), isNull);
       },
-      skip: !ui.ImageFilter.isShaderFilterSupported,
     );
 
     testWidgets(
@@ -175,7 +174,6 @@ void main() {
         expect(dy, closeTo(dx, 3));
         expect(tester.takeException(), isNull);
       },
-      skip: !ui.ImageFilter.isShaderFilterSupported,
     );
   }
 }

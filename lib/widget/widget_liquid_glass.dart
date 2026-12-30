@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:core_bloc/common/liquid_backdrop_sampler.dart';
+import 'package:core_bloc/common/sampled_backdrop_layer.dart';
 import 'package:core_bloc/overlay/touch_reactive_surface.dart';
 import 'package:core_bloc/ui_control/core_ui_mode.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -11,9 +12,9 @@ import 'package:flutter/rendering.dart';
 
 /// Custom refractive glass over previously painted content in a Stack.
 ///
-/// Uses Impeller's shader backdrop filter on Android/iOS. Optional Gaussian
-/// blur is applied before refraction; child content remains sharp. Other
-/// renderers retain blur/tint. Roles can disable touch without changing optics.
+/// Uses a shader backdrop filter on Impeller and samples a cropped scene on
+/// Skia. Optional Gaussian blur is applied before refraction; child content
+/// remains sharp. Roles can disable touch without changing optics.
 /// Resolved size and corner radii select outline-normal optics for circles and
 /// fully rounded capsules; other rounded boxes also bend rays along their edges.
 /// Give the glass finite dimensions through its child or parent constraints.
@@ -88,21 +89,11 @@ class _WidgetLiquidGlassState extends State<WidgetLiquidGlass> {
   @override
   void initState() {
     super.initState();
-    if (ui.ImageFilter.isShaderFilterSupported) {
-      final program = _loadedProgram;
-      if (program != null && LiquidBackdropSampler.isReady) {
-        _shader = LiquidBackdropSampler.createShader(program);
-      } else {
-        unawaited(_loadShader());
-      }
+    final program = _loadedProgram;
+    if (program != null && LiquidBackdropSampler.isReady) {
+      _shader = LiquidBackdropSampler.createShader(program);
     } else {
-      assert(() {
-        debugPrint(
-          'WidgetLiquidGlass: shader backdrop filters are unavailable. '
-          'Restart the app with Impeller enabled for refraction.',
-        );
-        return true;
-      }());
+      unawaited(_loadShader());
     }
   }
 
@@ -355,7 +346,17 @@ class _RenderGlassFilter extends RenderProxyBox {
     );
     final ior = 1 + _settings.refraction * 0.01;
     final rayTravel = 70 * math.sqrt(math.max(0.0, 1 - 1 / (ior * ior)));
-    final origin = worldOrigin * _pixelRatio;
+    // Bound Snell's lateral ray travel using the authored IOR, rather than
+    // reserving the full 70px optical depth on every side for weak glass.
+    // Include touch scale, chromatic spread, Gaussian support and bilinear AA.
+    final scale = math.max(scaleX, scaleY);
+    final margin =
+        (scale * (rayTravel * (1 + _settings.dispersion) + 3 * _settings.blur) +
+                2)
+            .ceilToDouble();
+    final sampled = !ui.ImageFilter.isShaderFilterSupported;
+    final pixels = Offset(scaleX, scaleY) * _pixelRatio;
+    final origin = sampled ? pixels * margin : worldOrigin * _pixelRatio;
     final values = <double>[
       corners.tlRadiusX / unit,
       corners.trRadiusX / unit,
@@ -378,6 +379,18 @@ class _RenderGlassFilter extends RenderProxyBox {
       scaleY,
       _settings.darkRimIntensity,
     ];
+    if (sampled) {
+      context.addLayer(
+        SampledBackdropLayer(
+          shader: _shader,
+          uniforms: values,
+          bounds: (offset & size).inflate(margin),
+          pixelsPerUnit: pixels,
+          blur: _settings.blur,
+        ),
+      );
+      return;
+    }
     // ImageFilter.shader snapshots uniforms. Reuse the native filter only
     // while both geometry and settings are unchanged; dragging still updates it.
     if (_filter == null ||
@@ -404,14 +417,6 @@ class _RenderGlassFilter extends RenderProxyBox {
     layer ??= BackdropFilterLayer();
     layer!.filter = _filter;
     layer!.blendMode = BlendMode.srcOver;
-    // Bound Snell's lateral ray travel using the authored IOR, rather than
-    // reserving the full 70px optical depth on every side for weak glass.
-    // Include touch scale, chromatic spread, Gaussian support and bilinear AA.
-    final scale = math.max(scaleX, scaleY);
-    final margin =
-        (scale * (rayTravel * (1 + _settings.dispersion) + 3 * _settings.blur) +
-                2)
-            .ceilToDouble();
     _clipLayer.layer = context.pushClipRect(
       needsCompositing,
       offset,

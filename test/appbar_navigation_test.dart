@@ -103,7 +103,7 @@ void main() {
       );
       expect(tester.getTopLeft(glass).dx, closeTo(40, .1));
       await tester.pumpAndSettle();
-    }, skip: !ui.ImageFilter.isShaderFilterSupported);
+    });
   }
 
   testWidgets('cancelled iOS swipe restores the glass back button', (

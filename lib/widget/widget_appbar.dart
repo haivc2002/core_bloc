@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:core_bloc/common/color_opacity.dart';
 import 'package:core_bloc/common/liquid_backdrop_sampler.dart';
+import 'package:core_bloc/common/sampled_backdrop_layer.dart';
 import 'package:core_bloc/widget/widget_liquid_glass.dart';
 
 import 'dart:ui' as ui;
@@ -951,7 +952,7 @@ class CoreAppBarListIntermediateTranslate extends StatelessWidget {
 /// Varies the Gaussian radius toward the top. Only the background is clipped;
 /// overflowing interactive leading widgets stay visible. Both Gaussian passes
 /// operate in device pixels so the clear edge preserves the original detail.
-/// Renderers without shader filters retain the color gradient.
+/// Skia runs the same passes on a cropped image of the page behind the bar.
 class _LiquidAppBarBackground extends StatefulWidget {
   const _LiquidAppBarBackground({required this.color})
     : sigma = 6,
@@ -979,7 +980,6 @@ class _LiquidAppBarBackgroundState extends State<_LiquidAppBarBackground> {
   @override
   void initState() {
     super.initState();
-    if (!ui.ImageFilter.isShaderFilterSupported) return;
     _program != null && LiquidBackdropSampler.isReady
         ? _createShaders(_program!)
         : _loadProgram().then(_onProgramLoaded, onError: _onProgramError);
@@ -1144,26 +1144,46 @@ class _RenderAppbarFilter extends RenderProxyBox {
   @override
   BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
 
+  /// Shader uniforms from index 2 (0 and 1 hold the input texture size).
+  /// [bounds] and [viewport] are in the input texture's device pixels.
+  List<double> _uniforms(Rect bounds, Size viewport, {required bool vertical}) {
+    final s = _settings;
+    return <double>[
+      bounds.left,
+      bounds.top,
+      bounds.width,
+      bounds.height,
+      s.color.r,
+      s.color.g,
+      s.color.b,
+      s.color.a,
+      vertical ? 0 : 1,
+      vertical ? 1 : 0,
+      viewport.width,
+      viewport.height,
+      s.sigma * s.pixelRatio,
+      s.blurStrength,
+    ];
+  }
+
   ui.ImageFilter _buildFilter(Rect bounds) {
     final s = _settings;
     final ratio = s.pixelRatio;
+    final pixels = Rect.fromLTWH(
+      bounds.left * ratio,
+      bounds.top * ratio,
+      bounds.width * ratio,
+      bounds.height * ratio,
+    );
     for (final shader in [s.vertical, s.horizontal]) {
-      // The engine supplies the input texture dimensions at indices 0 and 1.
-      shader
-        ..setFloat(2, bounds.left * ratio)
-        ..setFloat(3, bounds.top * ratio)
-        ..setFloat(4, bounds.width * ratio)
-        ..setFloat(5, bounds.height * ratio)
-        ..setFloat(6, s.color.r)
-        ..setFloat(7, s.color.g)
-        ..setFloat(8, s.color.b)
-        ..setFloat(9, s.color.a)
-        ..setFloat(10, shader == s.horizontal ? 1 : 0)
-        ..setFloat(11, shader == s.vertical ? 1 : 0)
-        ..setFloat(12, s.viewport.width)
-        ..setFloat(13, s.viewport.height)
-        ..setFloat(14, s.sigma * ratio)
-        ..setFloat(15, s.blurStrength);
+      final values = _uniforms(
+        pixels,
+        s.viewport,
+        vertical: shader == s.vertical,
+      );
+      for (var i = 0; i < values.length; i++) {
+        shader.setFloat(i + 2, values[i]);
+      }
     }
     // Filter along the gradient first. Horizontal samples then share a sigma.
     return ui.ImageFilter.compose(
@@ -1179,6 +1199,11 @@ class _RenderAppbarFilter extends RenderProxyBox {
       getTransformTo(null),
       Offset.zero & size,
     );
+    final margin = (_settings.sigma * 3).ceilToDouble();
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      _paintSampled(context, offset, bounds, margin);
+      return;
+    }
     if (_filter == null || _lastBounds != bounds) {
       _filter = _buildFilter(bounds);
       _lastBounds = bounds;
@@ -1189,9 +1214,50 @@ class _RenderAppbarFilter extends RenderProxyBox {
     _clipLayer.layer = context.pushClipRect(
       needsCompositing,
       offset,
-      (Offset.zero & size).inflate((_settings.sigma * 3).ceilToDouble()),
+      (Offset.zero & size).inflate(margin),
       (ctx, off) => ctx.pushLayer(layer!, super.paint, off),
       oldLayer: _clipLayer.layer,
+    );
+  }
+
+  void _paintSampled(
+    PaintingContext context,
+    Offset offset,
+    Rect bounds,
+    double margin,
+  ) {
+    final s = _settings;
+    final ratio = s.pixelRatio;
+    final scaleX = bounds.width / size.width * ratio;
+    final scaleY = bounds.height / size.height * ratio;
+    // Start the cropped image on a whole screen pixel. At fractional pixel
+    // ratios it would otherwise resample the page and leave faint stripes.
+    final left = (bounds.left * ratio - margin * scaleX).floorToDouble();
+    final top = (bounds.top * ratio - margin * scaleY).floorToDouble();
+    final local = Rect.fromLTWH(
+      bounds.left * ratio - left,
+      bounds.top * ratio - top,
+      bounds.width * ratio,
+      bounds.height * ratio,
+    );
+    // The screen's far edges, measured inside the cropped image.
+    final viewport = Size(s.viewport.width - left, s.viewport.height - top);
+    context.addLayer(
+      SampledBackdropLayer(
+        prepass: (
+          shader: s.vertical,
+          uniforms: _uniforms(local, viewport, vertical: true),
+        ),
+        shader: s.horizontal,
+        uniforms: _uniforms(local, viewport, vertical: false),
+        bounds: Rect.fromLTRB(
+          offset.dx - local.left / scaleX,
+          offset.dy - local.top / scaleY,
+          offset.dx + size.width + margin,
+          offset.dy + size.height + margin,
+        ),
+        pixelsPerUnit: Offset(scaleX, scaleY),
+      ),
     );
   }
 

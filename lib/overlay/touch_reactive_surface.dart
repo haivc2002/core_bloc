@@ -93,7 +93,8 @@ class TouchReactiveSurface extends StatelessWidget {
     super.key,
     this.color,
     this.borderRadius,
-    required this.child,
+    this.child,
+    this.builder,
     this.glowOpacity,
     this.rimOpacity,
     this.foregroundLighting = false,
@@ -104,7 +105,8 @@ class TouchReactiveSurface extends StatelessWidget {
     this.rimWidth = 1.5,
     this.bounceOnRelease = false,
     this.pressedScale = 1.015,
-  }) : assert(glowOpacity == null || (glowOpacity >= 0 && glowOpacity <= 1)),
+  }) : assert((child == null) != (builder == null)),
+        assert(glowOpacity == null || (glowOpacity >= 0 && glowOpacity <= 1)),
         assert(rimOpacity == null || (rimOpacity >= 0 && rimOpacity <= 1)),
         assert(maxStretch >= 0 && maxStretch < double.infinity),
         assert(pullSensitivity > 0 && pullSensitivity < double.infinity),
@@ -118,7 +120,13 @@ class TouchReactiveSurface extends StatelessWidget {
   /// Overrides the shape inferred from a directly supplied decorated/clipped
   /// child. Unknown widgets default to a rectangle.
   final BorderRadiusGeometry? borderRadius;
-  final Widget child;
+
+  /// Content lit from behind, or from the front with [foregroundLighting].
+  /// Exactly one of [child] and [builder] is given.
+  final Widget? child;
+
+  /// Builds content that places the lighting between its own layers.
+  final Widget Function(BuildContext context, Widget lighting)? builder;
 
   /// Peak opacity of the halo and ripple. Defaults to a theme-specific value.
   final double? glowOpacity;
@@ -159,6 +167,7 @@ class TouchReactiveSurface extends StatelessWidget {
       return _AnimatedTouchReactiveSurface(surface: this);
     }
 
+    final child = this.child ?? builder!(context, const SizedBox.shrink());
     final panel = ColoredBox(
       color: color ?? Colors.transparent,
       child: Material(type: MaterialType.transparency, child: child),
@@ -469,7 +478,7 @@ class _TouchReactiveSurfaceState extends State<_AnimatedTouchReactiveSurface>
   @override
   Widget build(BuildContext context) {
     final shape = _TouchShape.resolve(
-      surface.child,
+      surface.child ?? const SizedBox.shrink(),
       surface.borderRadius,
       context,
     );
@@ -508,6 +517,14 @@ class _TouchReactiveSurfaceState extends State<_AnimatedTouchReactiveSurface>
   }
 
   Widget _buildLayers(BuildContext context, _TouchShape shape) {
+    final builder = surface.builder;
+    if (builder != null) {
+      final lighting = shape.clip(_buildLighting(context, shape));
+      return Material(
+        type: MaterialType.transparency,
+        child: builder(context, lighting),
+      );
+    }
     final material = Material(
       type: MaterialType.transparency,
       child: surface.child,
